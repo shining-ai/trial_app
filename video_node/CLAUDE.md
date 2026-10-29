@@ -38,3 +38,9 @@
 - `docker compose run --rm --build e2e` — E2Eテスト(backend と frontend を起動し、起動完了を待ってから実行する)
 - `docker compose logs -f backend` — バックエンドのログ確認
 - `docker compose logs -f frontend` — フロントエンドのログ確認
+- `docker compose logs --no-color --tail=200 backend` — 直近のログを追従せずに取得する(`frontend` も同様。特定の実行は `| grep <run_id>` で絞る)
+- `docker compose ps` — コンテナの起動状態とヘルスチェックの結果
+- `docker compose exec backend nvidia-smi` — コンテナから見えるGPUとメモリの使用状況
+- `python3 -m sqlite3 data/runs.sqlite "<SQL>"` — 実行履歴とノード結果のDBを照会する(アプリを起動していなくても読める)
+- `ls -R data/workflows data/artifacts` — 保存したワークフローとノード出力の一覧(中身はファイルを直接読む)
+- `curl -s http://localhost:8000/<APIのパス>` — 起動中のAPIの応答を確認する(`/openapi.json` でエンドポイント一覧)
