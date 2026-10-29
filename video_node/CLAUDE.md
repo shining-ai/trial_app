@@ -21,9 +21,11 @@
 - `backend/src/video_node/workflows/` — ワークフローの保存と読み込みのAPI
 - `backend/src/video_node/runs/` — 実行の開始・状態取得のAPIと、WebSocketによる進捗配信
 - `backend/src/video_node/catalog/` — 利用できるノード一覧のAPI
-- `backend/tests/` — バックエンドのテスト(`src/` と同じ構成。短いサンプル動画を含む)
-- `frontend/src/features/` — 機能ごとの画面(editor: キャンバス、node-card: ノード表示とパラメータ、node-palette: ノード追加、run: 実行と進捗、output-viewer: 出力の型ごとのビューア、workflows: 保存と読み込み)
+- `backend/src/video_node/health/` — 稼働確認のAPI(コンテナのヘルスチェックとE2Eの起動待ちに使う)
+- `backend/tests/` — バックエンドのテスト(`unit/` と `integration/` に分け、それぞれ `src/video_node/` と同じ構成。短いサンプル動画を含む)
+- `frontend/src/features/` — 機能ごとの画面(editor: キャンバス、node-card: ノード表示とパラメータ、node-palette: ノード追加、run: 実行と進捗、output-viewer: 出力の型ごとのビューア、workflows: 保存と読み込み、health: バックエンドとの接続表示)
 - `frontend/src/shared/` — API呼び出しの共通処理と、OpenAPIから自動生成した型
+- `frontend/tests/unit/` — フロントエンドの単体テスト(`src/` と同じ構成)
 - `e2e/` — Playwrightによるアプリ全体の通しテスト
 - `data/` — ワークフローJSON、ノード出力、モデルの重み、SQLite(git管理外)
 - `.claude/rules/` — 開発ルール
