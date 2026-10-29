@@ -27,6 +27,8 @@
 - `e2e/` — Playwrightによるアプリ全体の通しテスト
 - `data/` — ワークフローJSON、ノード出力、モデルの重み、SQLite(git管理外)
 - `.claude/rules/` — 開発ルール
+- `docs/product.md` — プロダクトの目的、対象ユーザー、ゴール
+- `docs/requirements/` — 機能ごとの要件定義
 
 ## 主要コマンド
 - `docker compose up --build` — アプリ起動
