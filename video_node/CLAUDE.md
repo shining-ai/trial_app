@@ -8,11 +8,11 @@
 - 解析: AIはすべてローカルのGPU(CUDA)で動かす。物体検出は Ultralytics YOLO、トラッキングと枠描画は supervision(ByteTrack)、動画の変換は FFmpeg
 - フロントエンド: TypeScript + React + Vite、ノードエディタは React Flow、状態管理は Zustand、API取得は TanStack Query、スタイルは Tailwind CSS
 - 保存: ワークフローは JSON ファイル、実行履歴は SQLite(SQLAlchemy)、各ノードの出力ファイルはディスク(`data/`)に置く
-- 実行環境: Docker Compose(`backend` と `frontend` の2サービス。backend は NVIDIA Container Toolkit 経由でGPUを使う)
-- テスト: pytest(バックエンド)、Vitest + Testing Library(フロントエンド)
+- 実行環境: Docker Compose(アプリは `backend` と `frontend` の2サービス、E2Eテストは `e2e` サービスで実行する。backend は NVIDIA Container Toolkit 経由でGPUを使う)
+- テスト: pytest(バックエンド)、Vitest + Testing Library(フロントエンド)、Playwright(E2E。ブラウザでノードをつないで実行し、出力が表示されるまでを通しで確認する)
 
 ## ディレクトリ構成
-- `compose.yaml` — サービス定義、GPU割り当て、`data/` のマウント
+- `compose.yaml` — サービス定義(E2Eテスト用の `e2e` を含む)、GPU割り当て、`data/` のマウント
 - `backend/src/video_node/node_core/` — ノードの基底クラス、ポートの型、ノードの登録
 - `backend/src/video_node/nodes/` — ノードの本体(1ノード1ファイル。追加するとカタログに自動で載る)
 - `backend/src/video_node/graph/` — ワークフローのデータ型、検証(循環・型の不一致)、実行順の決定
@@ -24,6 +24,7 @@
 - `backend/tests/` — バックエンドのテスト(`src/` と同じ構成。短いサンプル動画を含む)
 - `frontend/src/features/` — 機能ごとの画面(editor: キャンバス、node-card: ノード表示とパラメータ、node-palette: ノード追加、run: 実行と進捗、output-viewer: 出力の型ごとのビューア、workflows: 保存と読み込み)
 - `frontend/src/shared/` — API呼び出しの共通処理と、OpenAPIから自動生成した型
+- `e2e/` — Playwrightによるアプリ全体の通しテスト
 - `data/` — ワークフローJSON、ノード出力、モデルの重み、SQLite(git管理外)
 - `.claude/rules/` — 開発ルール
 
@@ -32,5 +33,6 @@
 - `docker compose down` — アプリ停止
 - `docker compose run --rm --build backend pytest` — バックエンドのテスト
 - `docker compose run --rm --build frontend npx vitest run` — フロントエンドのテスト
+- `docker compose run --rm --build e2e` — E2Eテスト(backend と frontend を起動し、起動完了を待ってから実行する)
 - `docker compose logs -f backend` — バックエンドのログ確認
 - `docker compose logs -f frontend` — フロントエンドのログ確認
