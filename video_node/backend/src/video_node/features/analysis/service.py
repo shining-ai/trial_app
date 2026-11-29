@@ -1,7 +1,8 @@
 """解析の公開関数（状態の取得・開始・中断・フレームの検出の引き出し）。
 
-runner（とその store）は引数で受け取る。4 つとも最初に動画の説明（一覧との完全一致の照合を含む）を
-取り、照合済みの名前と署名だけを runner・store に渡す（パストラバーサルを防ぐ）。
+runner（とその store）は引数で受け取る。4 つとも動画の説明（一覧との完全一致の照合を含む）を取り、
+照合済みの名前と署名だけを store に渡す（パストラバーサルを防ぐ）。例外は cancel の止める合図で、
+走っている解析の名前との完全一致でしか効かないため、照合の前に出す。
 pipeline はこのうち `lookup` だけを使う（`dependencies.get_lookup` 経由）。
 """
 
@@ -53,13 +54,15 @@ def validate_range(start: int, end: int, frame_count: int) -> bool:
 
 
 def get_status(runner: AnalysisRunner, video: str) -> AnalysisStatus:
-    """動画の解析の状態を返す。開けない動画は保存済みの結果なしとして扱う（名前の照合は済んでいる）。"""
+    """動画の解析の状態を返す。一覧に無い名前は VideoNotFoundError（400）。
+
+    開けない動画は保存済みの結果なしとして扱う（名前の照合は済んでいる。全体の running を返し、
+    画面が別の動画の解析中のロックを効かせられるようにする）。
+    """
     try:
         description = runner.describe_video(video)
     except VideoUnreadableError:
-        return AnalysisStatus(
-            video=video, saved=None, running=runner.running_info(), failure=runner.failure(video)
-        )
+        return _status_without_saved(runner, video)
     return _status(runner, description)
 
 
@@ -73,34 +76,51 @@ def start(runner: AnalysisRunner, video: str, start: int, end: int) -> AnalysisS
 
 
 def cancel(runner: AnalysisRunner, video: str) -> AnalysisStatus:
-    """その動画の解析が走っていれば止め、止まるまで待ってから状態を返す。"""
-    description = runner.describe_video(video)
+    """その動画の解析が走っていれば止め、止まるまで待ってから状態を返す。
+
+    止める合図は名前を照合する前に出す（解析中に動画が一覧から消えても止められるように）。
+    request_stop は走っている解析の名前との完全一致でしか動かず、パスも作らない。
+    状態の組み立てでは名前を照合し、一覧に無い名前は止めた後で VideoNotFoundError（400）にする。
+    """
     running = runner.running_info()
-    if running is not None and running.video == description.name:
-        runner.request_stop(description.name)
+    if running is not None and running.video == video:
+        runner.request_stop(video)
         if not runner.wait_idle(CANCEL_WAIT_SECONDS):
             # 初回のモデルの読み込み中などで止まらない。合図は残り、次のフレームの前に効く
-            log_event("analysis.cancel.timeout", video=description.name)
+            log_event("analysis.cancel.timeout", video=video)
+    try:
+        description = runner.describe_video(video)
+    except VideoUnreadableError:
+        return _status_without_saved(runner, video)
     return _status(runner, description)
 
 
 def lookup(runner: AnalysisRunner, video: str, frame_index: int) -> list[Detection] | str:
     """フレームの検出（保存する下限以上）か、結果が無い理由の code を返す。"""
     description = runner.describe_video(video)
+    # 走っている解析を先に読む（読む間に完了して保存されても、後の読み込みが新しい結果を見る）
+    running = runner.running_frames(description.name)
     saved = _current_saved(runner, description)
     saved_frames = (
         SavedFrames(start=saved.start, end=saved.end, frames=saved.frames) if saved else None
     )
-    return resolve_frame(saved_frames, runner.running_frames(description.name), frame_index)
+    return resolve_frame(saved_frames, running, frame_index)
 
 
 def _status(runner: AnalysisRunner, description: VideoDescription) -> AnalysisStatus:
+    running = runner.running_info()
     saved = _current_saved(runner, description)
     return AnalysisStatus(
         video=description.name,
         saved=AnalyzedRange(start=saved.start, end=saved.end) if saved else None,
-        running=runner.running_info(),
+        running=running,
         failure=runner.failure(description.name),
+    )
+
+
+def _status_without_saved(runner: AnalysisRunner, video: str) -> AnalysisStatus:
+    return AnalysisStatus(
+        video=video, saved=None, running=runner.running_info(), failure=runner.failure(video)
     )
 
 

@@ -121,6 +121,7 @@ export function PipelineEditor({ initialGraph }: Props) {
   // 選んでいる動画の解析の状態（running は動画に関係なく全体）。未取得は null
   const [analysis, setAnalysis] = useState<AnalysisStatus | null>(null)
   const [analysisRequestError, setAnalysisRequestError] = useState<string | null>(null)
+  const [analysisStarting, setAnalysisStarting] = useState(false)
 
   const [scheduler] = useState(() =>
     createRunScheduler<RunSpec, RunResponse>({
@@ -189,7 +190,8 @@ export function PipelineEditor({ initialGraph }: Props) {
     processed: isFrameProcessed(currentAnalysis, selectedVideo, frameIndex),
   })
 
-  // 動画を選んだら解析の状態を取る。走っている間は一定間隔で取り直す（失敗しても前の状態のまま続ける）
+  // 動画を選んだら解析の状態を取る。走っている間と、取得に失敗したときは一定間隔で取り直す
+  // （失敗しても前の状態のまま続ける）
   const pollRunning = analysisRunning !== null
   useEffect(() => {
     if (selectedVideo === undefined) {
@@ -209,7 +211,10 @@ export function PipelineEditor({ initialGraph }: Props) {
             status: error instanceof ApiError ? error.status : undefined,
             err: error,
           })
-          if (!cancelled && pollRunning) timer = setTimeout(load, ANALYSIS_POLL_MS)
+          // 通信の失敗・5xx（バックエンドの再起動中など）は、走っていないときも取れるまで取り直す。
+          // 4xx は取り直しても同じ結果になるので止める
+          const retryable = !(error instanceof ApiError) || error.status >= 500
+          if (!cancelled && retryable) timer = setTimeout(load, ANALYSIS_POLL_MS)
         },
       )
     }
@@ -247,10 +252,13 @@ export function PipelineEditor({ initialGraph }: Props) {
   const handleStartAnalysis = (start: number, end: number) => {
     if (selectedVideo === undefined) return
     setAnalysisRequestError(null)
-    startAnalysis({ video: selectedVideo, start, end }).then(setAnalysis, (error: unknown) => {
-      logError('analysis.start', { status: error instanceof ApiError ? error.status : undefined, err: error })
-      setAnalysisRequestError(analysisRequestFailureMessage(error))
-    })
+    setAnalysisStarting(true)
+    startAnalysis({ video: selectedVideo, start, end })
+      .then(setAnalysis, (error: unknown) => {
+        logError('analysis.start', { status: error instanceof ApiError ? error.status : undefined, err: error })
+        setAnalysisRequestError(analysisRequestFailureMessage(error))
+      })
+      .finally(() => setAnalysisStarting(false))
   }
 
   const handleCancelAnalysis = (video: string) => {
@@ -327,7 +335,8 @@ export function PipelineEditor({ initialGraph }: Props) {
       videos,
       frameCountKnown: selectedName !== undefined && frameCounts[selectedName] !== undefined,
       // 解析が走っている間は（どの動画の解析でも）動画を切り替えられない（FR-005）
-      locked: analysisRunning !== null,
+      // 開始の応答待ちの間も止める（応答前に切り替えると、走り始めた解析のロックが外れる）
+      locked: analysisRunning !== null || analysisStarting,
       onParamChange: handleParamChange,
     }
     return { ...node, data }
@@ -359,6 +368,7 @@ export function PipelineEditor({ initialGraph }: Props) {
             frameCount={frameCount}
             status={currentAnalysis}
             requestError={analysisRequestError}
+            starting={analysisStarting}
             onStart={handleStartAnalysis}
             onCancel={handleCancelAnalysis}
           />

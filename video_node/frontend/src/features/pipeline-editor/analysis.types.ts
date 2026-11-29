@@ -11,6 +11,7 @@ export type RunningAnalysis = {
   total: number
 }
 
+// 保存の失敗（code save_failed）では、frameIndex は範囲の最後のフレーム番号
 export type AnalysisFailure = { frameIndex: number; code: string }
 
 export type AnalysisStatus = {

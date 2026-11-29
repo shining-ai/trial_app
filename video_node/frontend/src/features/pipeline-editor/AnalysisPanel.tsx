@@ -13,6 +13,8 @@ type Props = {
   status: AnalysisStatus | null
   // 解析を始められなかったときの文言（別の解析が実行中など）
   requestError: string | null
+  // 開始の要求の応答待ち（二度押しで 409 を出さないよう、その間は押せない）
+  starting: boolean
   onStart: (start: number, end: number) => void
   onCancel: (video: string) => void
 }
@@ -23,7 +25,7 @@ function defaultDraft(video: string, frameCount: number | undefined): Draft {
   return { video, frameCount, start: '0', end: frameCount === undefined ? '' : String(frameCount - 1) }
 }
 
-export function AnalysisPanel({ video, frameCount, status, requestError, onStart, onCancel }: Props) {
+export function AnalysisPanel({ video, frameCount, status, requestError, starting, onStart, onCancel }: Props) {
   const [draft, setDraft] = useState<Draft>(() => defaultDraft(video, frameCount))
   // 動画を切り替えたら（または総数が分かったら）範囲を既定の 0〜総数 - 1 に戻す
   if (draft.video !== video || draft.frameCount !== frameCount) {
@@ -37,7 +39,7 @@ export function AnalysisPanel({ video, frameCount, status, requestError, onStart
   const endText = ownRunning ? String(ownRunning.end) : draft.end
   const parsed = frameCount === undefined ? null : parseRangeInput(draft.start, draft.end, frameCount)
   const invalid = parsed !== null && !parsed.ok ? parsed : null
-  const canStart = running === null && parsed !== null && parsed.ok
+  const canStart = running === null && !starting && parsed !== null && parsed.ok
 
   return (
     <div className="analysis-panel">

@@ -37,6 +37,8 @@ class RunningOut(_CamelModel):
 
 
 class FailureOut(_CamelModel):
+    """失敗したフレーム番号と理由の code（保存の失敗 save_failed では範囲の最後のフレーム番号）。"""
+
     frame_index: int
     code: str
 

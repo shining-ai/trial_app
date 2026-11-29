@@ -117,8 +117,13 @@ class AnalysisStore:
             raise
 
     def load(self, name: str) -> SavedAnalysis | None:
-        """保存済みの結果を返す。無い・読めない・形が違うときは None。"""
-        path = self._path(name)
+        """保存済みの結果を返す。無い・読めない・形が違う・保存先に置けない名前のときは None。"""
+        try:
+            path = self._path(name)
+        except ValueError as e:
+            # 動画の一覧には載るが保存ファイルの名前にできない（`\` を含むなど）。未解析として扱う
+            log_event("analysis.store.load", err=e, video=name)
+            return None
         try:
             info = path.lstat()
         except FileNotFoundError:

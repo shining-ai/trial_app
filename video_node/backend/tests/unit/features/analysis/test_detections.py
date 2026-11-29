@@ -1,4 +1,4 @@
-"""検出結果のしきい値フィルタ（features/pipeline/detections.py）の単体テスト。"""
+"""検出結果のしきい値フィルタ（features/analysis/detections.py）の単体テスト。"""
 
 import numpy as np
 

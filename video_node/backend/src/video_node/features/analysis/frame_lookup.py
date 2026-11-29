@@ -7,13 +7,16 @@
 走っている範囲では保存済みの結果に戻らない（どちらの結果を見ているかを取り違えないため）。
 """
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 from video_node.features.analysis.detections import Detection
 
 NOT_ANALYZED = "not_analyzed"
 OUT_OF_ANALYZED_RANGE = "out_of_analyzed_range"
+
+# 動画名とフレーム番号から、検出のリストか結果が無い理由の code を返す関数（pipeline が受け取る形）
+LookupDetections = Callable[[str, int], list[Detection] | str]
 
 
 @dataclass(frozen=True)

@@ -15,8 +15,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from video_node.features.analysis.dependencies import LookupDetections
 from video_node.features.analysis.detections import Detection, filter_by_threshold
+from video_node.features.analysis.frame_lookup import LookupDetections
 from video_node.features.pipeline.node_types import (
     IMAGE_PORT_ID,
     THRESHOLD_PARAM_ID,

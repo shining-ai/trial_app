@@ -46,7 +46,7 @@ class FakeReadFrame:
         )
 
 
-class FakeDetect:
+class FakeLookup:
     """解析済みの検出の引き出しの差し替え。呼び出し（動画名・フレーム番号）を記録する。"""
 
     def __init__(
@@ -66,7 +66,7 @@ class FakeDetect:
 
 
 def _client(
-    read_frame: FakeReadFrame | None = None, detect: FakeDetect | None = None
+    read_frame: FakeReadFrame | None = None, detect: FakeLookup | None = None
 ) -> TestClient:
     app = create_app()
     if read_frame is not None:
@@ -129,7 +129,7 @@ def test_ノード種別の定義がプランの値で返る() -> None:
 
 def test_正常な実行は200で状態と元座標の枠と縮小した画像を返す() -> None:
     read_frame = FakeReadFrame()
-    detect = FakeDetect([Detection(box=(10.0, 20.0, 1110.0, 620.0), confidence=0.875)])
+    detect = FakeLookup([Detection(box=(10.0, 20.0, 1110.0, 620.0), confidence=0.875)])
 
     response = _client(read_frame, detect).post("/api/pipeline/run", json=_body(frame_index=5))
 
@@ -162,7 +162,7 @@ def test_正常な実行は200で状態と元座標の枠と縮小した画像�
 
 
 def test_実行ごとに異なるrunIdを返す() -> None:
-    client = _client(FakeReadFrame(), FakeDetect())
+    client = _client(FakeReadFrame(), FakeLookup())
 
     first = client.post("/api/pipeline/run", json=_body()).json()["runId"]
     second = client.post("/api/pipeline/run", json=_body()).json()["runId"]
@@ -172,7 +172,7 @@ def test_実行ごとに異なるrunIdを返す() -> None:
 
 def test_動画の読み込み失敗はノードのerrorになり検出ノードは上流エラーになる() -> None:
     read_frame = FakeReadFrame(error=FrameOutOfRangeError("out of range"))
-    detect = FakeDetect()
+    detect = FakeLookup()
 
     response = _client(read_frame, detect).post("/api/pipeline/run", json=_body(frame_index=300))
 
@@ -184,7 +184,7 @@ def test_動画の読み込み失敗はノードのerrorになり検出ノード
 
 
 def test_未解析のフレームでは検出ノードがnot_analyzedになり動画は成功する() -> None:
-    detect = FakeDetect("not_analyzed")
+    detect = FakeLookup("not_analyzed")
 
     response = _client(FakeReadFrame(), detect).post("/api/pipeline/run", json=_body())
 
@@ -210,7 +210,7 @@ def test_動画名に区切り文字があるとvideo_not_foundで読み込み�
         raise AssertionError("reader must not be reached")
 
     monkeypatch.setattr(videos_service, "read_video_frame", spy)
-    detect = FakeDetect()
+    detect = FakeLookup()
 
     response = _client(detect=detect).post(
         "/api/pipeline/run", json=_body(nodes=[_video(name), _detector()])
@@ -224,7 +224,7 @@ def test_動画名に区切り文字があるとvideo_not_foundで読み込み�
 
 
 def test_動画未選択はvideo_not_selectedになる() -> None:
-    response = _client(FakeReadFrame(), FakeDetect()).post(
+    response = _client(FakeReadFrame(), FakeLookup()).post(
         "/api/pipeline/run", json=_body(nodes=[_video(None), _detector()])
     )
 
@@ -236,7 +236,7 @@ def test_動画未選択はvideo_not_selectedになる() -> None:
 
 def test_不正なグラフは400でcodeを返し読み込みも検出も呼ばれない() -> None:
     read_frame = FakeReadFrame()
-    detect = FakeDetect()
+    detect = FakeLookup()
     nodes = [_video(node_id="v"), _video(node_id="v2"), _detector()]
 
     response = _client(read_frame, detect).post("/api/pipeline/run", json=_body(nodes=nodes))
@@ -248,7 +248,7 @@ def test_不正なグラフは400でcodeを返し読み込みも検出も呼ば�
 
 
 def test_刻みに合わないしきい値は400のparam_step_mismatchになる() -> None:
-    response = _client(FakeReadFrame(), FakeDetect()).post(
+    response = _client(FakeReadFrame(), FakeLookup()).post(
         "/api/pipeline/run", json=_body(nodes=[_video(), _detector(threshold=0.33)])
     )
 
@@ -260,7 +260,7 @@ def test_刻みに合わないしきい値は400のparam_step_mismatchになる(
 def test_frameIndexが非負の整数でなければ422になる(frame_index: Any) -> None:
     read_frame = FakeReadFrame()
 
-    response = _client(read_frame, FakeDetect()).post(
+    response = _client(read_frame, FakeLookup()).post(
         "/api/pipeline/run", json=_body(frame_index=frame_index)
     )
 
@@ -269,7 +269,7 @@ def test_frameIndexが非負の整数でなければ422になる(frame_index: An
 
 
 def test_frameIndexが無ければ422になる() -> None:
-    response = _client(FakeReadFrame(), FakeDetect()).post(
+    response = _client(FakeReadFrame(), FakeLookup()).post(
         "/api/pipeline/run", json=_body(frame_index=None)
     )
 
@@ -277,7 +277,7 @@ def test_frameIndexが無ければ422になる() -> None:
 
 
 def test_しきい値が文字列なら422になる() -> None:
-    response = _client(FakeReadFrame(), FakeDetect()).post(
+    response = _client(FakeReadFrame(), FakeLookup()).post(
         "/api/pipeline/run", json=_body(nodes=[_video(), _detector(threshold="0.5")])
     )
 
@@ -288,7 +288,7 @@ def test_しきい値がNaNなら422になる() -> None:
     body = json.dumps(_body(nodes=[_video(), _detector(threshold=float("nan"))]))
     assert "NaN" in body
 
-    response = _client(FakeReadFrame(), FakeDetect()).post(
+    response = _client(FakeReadFrame(), FakeLookup()).post(
         "/api/pipeline/run", content=body, headers={"Content-Type": "application/json"}
     )
 
@@ -301,7 +301,7 @@ def test_しきい値がNaNなら422になる() -> None:
 def test_予期しない例外は500になりrunId付きでerrを記録する(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    detect = FakeDetect(error=RuntimeError("boom"))
+    detect = FakeLookup(error=RuntimeError("boom"))
 
     response = _client(FakeReadFrame(), detect).post("/api/pipeline/run", json=_body())
 
@@ -318,7 +318,7 @@ def test_予期しない例外は500になりrunId付きでerrを記録する(
 def test_実行の開始と終了をinfoで記録しグラフと画像は載せない(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    response = _client(FakeReadFrame(), FakeDetect()).post("/api/pipeline/run", json=_body())
+    response = _client(FakeReadFrame(), FakeLookup()).post("/api/pipeline/run", json=_body())
 
     run_id = response.json()["runId"]
     output = capsys.readouterr().out

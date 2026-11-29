@@ -17,6 +17,7 @@ function renderPanel(props: Partial<Parameters<typeof AnalysisPanel>[0]>) {
       frameCount={30}
       status={status({})}
       requestError={null}
+      starting={false}
       onStart={onStart}
       onCancel={onCancel}
       {...props}
@@ -47,6 +48,23 @@ describe('AnalysisPanel', () => {
     expect(screen.getByTestId('analysis-failure').textContent).toBe(
       'フレーム 120 で解析に失敗しました: 動画を読み込めません',
     )
+  })
+
+  it('範囲の欄が不正なときは「解析」を押せず、欄にエラーを出す（既定の範囲なら押せる）', () => {
+    const { onStart } = renderPanel({})
+    // 既定の範囲 0〜29 なら押せて、その範囲で onStart を呼ぶ
+    expect(screen.getByTestId('analysis-run')).toBeEnabled()
+    fireEvent.click(screen.getByTestId('analysis-run'))
+    expect(onStart).toHaveBeenCalledWith(0, 29)
+
+    fireEvent.change(screen.getByTestId('analysis-start'), { target: { value: 'abc' } })
+    expect(screen.getByTestId('analysis-range-error')).toBeInTheDocument()
+    expect(screen.getByTestId('analysis-run')).toBeDisabled()
+
+    fireEvent.change(screen.getByTestId('analysis-start'), { target: { value: '5' } })
+    fireEvent.change(screen.getByTestId('analysis-end'), { target: { value: '4' } })
+    expect(screen.getByTestId('analysis-range-error').textContent).toBe('開始は終了以下にしてください')
+    expect(screen.getByTestId('analysis-run')).toBeDisabled()
   })
 
   it('総フレーム数をまだ知らない（動画が読めないなど）ときは「解析」を押せない', () => {

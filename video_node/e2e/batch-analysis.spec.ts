@@ -101,6 +101,8 @@ test('解析後にしきい値を 0.95 にすると、解析し直さずに 0.95
   await page.getByTestId('threshold-slider').fill('0.95')
 
   await expect(page.getByTestId('threshold-value')).toHaveText('0.95')
+  // しきい値が変わった時点で古い結果は消える（処理中）。新しい結果の表示を待ってから読む
+  await expect(page.getByTestId('detection-count')).toBeVisible()
   await expect.poll(() => detectionCount(page)).toBeLessThanOrEqual(before)
   const values = await confidences(page)
   expect(values).toHaveLength(await detectionCount(page))

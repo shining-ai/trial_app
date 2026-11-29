@@ -1,4 +1,4 @@
-"""人物検出器（features/pipeline/detector.py）の単体テスト。
+"""人物検出器（features/analysis/detector.py）の単体テスト。
 
 差し替えるのは外部ライブラリの境界だけ: `sys.modules` に偽の `torch`（`cuda.is_available`）・
 `ultralytics`（`YOLO`）・`ultralytics.utils`（`SETTINGS`）を入れる。本物の torch と ultralytics は

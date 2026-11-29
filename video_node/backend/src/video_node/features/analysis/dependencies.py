@@ -7,17 +7,13 @@ runner はアプリに 1 つで、最初に使われたときに作って `app.s
 
 import functools
 import threading
-from collections.abc import Callable
 from typing import Annotated
 
 from fastapi import Depends, Request
 
 from video_node.features.analysis import service
-from video_node.features.analysis.detections import Detection
+from video_node.features.analysis.frame_lookup import LookupDetections
 from video_node.features.analysis.runner import AnalysisRunner, create_runner
-
-# 動画名とフレーム番号から、検出のリストか結果が無い理由の code を返す関数
-LookupDetections = Callable[[str, int], list[Detection] | str]
 
 _create_lock = threading.Lock()
 

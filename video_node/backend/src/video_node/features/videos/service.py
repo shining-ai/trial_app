@@ -1,4 +1,4 @@
-"""動画の公開関数。pipeline と analysis はここの関数だけを使う（architecture.md の境界）。
+"""動画の公開関数。pipeline と analysis は、ここの関数と videos の型・例外だけを使う（境界）。
 
 `data/videos/` 直下の通常ファイルだけを動画として扱う。
 ディレクトリ・シンボリックリンク・サブディレクトリの中は対象外。

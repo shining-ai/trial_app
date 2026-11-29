@@ -107,6 +107,7 @@ def test_ノードの並び順が下流から書かれていてもトポロジ�
 
     results = execute_graph(_graph([_detector(), _video()], [_edge()]), 0, FakeReadFrame(), lookup)
 
+    assert results["v"].status == NodeStatus.OK
     assert results["d"].status == NodeStatus.OK
     assert lookup.calls == [("a.mp4", 0)]
 
@@ -119,7 +120,10 @@ def test_動画が読めなければ動画はerror_検出はupstream_errorで検
 
     assert results["v"].status == NodeStatus.ERROR
     assert results["v"].error_code == "video_unreadable"
+    assert results["v"].output is None
     assert results["d"].status == NodeStatus.UPSTREAM_ERROR
+    assert results["d"].error_code is None
+    assert results["d"].output is None
     assert lookup.calls == []
 
 
@@ -130,8 +134,20 @@ def test_接続済みの検出Aと未接続の検出BではAがokでBはunconnec
     results = execute_graph(_graph(nodes, [_edge(target="a")]), 5, FakeReadFrame(), lookup)
 
     assert results["a"].status == NodeStatus.OK
+    assert _confidences(results["a"].output) == [0.91]
     assert results["b"].status == NodeStatus.UNCONNECTED
+    assert results["b"].output is None
     assert lookup.calls == [("a.mp4", 5)]
+
+
+def test_未接続の検出しか無ければ検出を引かない() -> None:
+    lookup = FakeLookup(_candidates())
+
+    results = execute_graph(_graph([_video(), _detector()], []), 5, FakeReadFrame(), lookup)
+
+    assert results["v"].status == NodeStatus.OK
+    assert results["d"].status == NodeStatus.UNCONNECTED
+    assert lookup.calls == []
 
 
 def test_動画入力が無く検出だけなら検出はunconnectedで何も呼ばない() -> None:
@@ -140,6 +156,7 @@ def test_動画入力が無く検出だけなら検出はunconnectedで何も呼
 
     results = execute_graph(_graph([_detector()], []), 5, read_frame, lookup)
 
+    assert results == {"d": results["d"]}
     assert results["d"].status == NodeStatus.UNCONNECTED
     assert read_frame.calls == []
     assert lookup.calls == []
@@ -199,19 +216,19 @@ def test_動画が未選択ならvideo_not_selectedで読み込みも検出の�
 
 
 def test_ドメイン例外以外の予期しない例外は捕まえずに上位へ投げる() -> None:
-    with pytest.raises(RuntimeError):
+    with pytest.raises(RuntimeError, match="unexpected"):
         execute_graph(
             _graph([_video(), _detector()], [_edge()]),
             5,
-            FakeReadFrame(error=RuntimeError("bug")),
+            FakeReadFrame(error=RuntimeError("unexpected")),
             FakeLookup(_candidates()),
         )
-    with pytest.raises(RuntimeError):
+    with pytest.raises(RuntimeError, match="lookup crashed"):
         execute_graph(
             _graph([_video(), _detector()], [_edge()]),
             5,
             FakeReadFrame(),
-            FakeLookup(error=RuntimeError("bug")),
+            FakeLookup(error=RuntimeError("lookup crashed")),
         )
 
 

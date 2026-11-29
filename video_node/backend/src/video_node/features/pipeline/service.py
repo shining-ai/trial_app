@@ -7,8 +7,8 @@
 import time
 import uuid
 
-from video_node.features.analysis.dependencies import LookupDetections
 from video_node.features.analysis.detections import Detection
+from video_node.features.analysis.frame_lookup import LookupDetections
 from video_node.features.pipeline.execution import (
     FrameData,
     NodeResult,

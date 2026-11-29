@@ -22,6 +22,7 @@ def frames(start: int, end: int) -> Iterator[tuple[int, np.ndarray]]:
 
 def test_保存するのは信頼度0_05以上の候補だけ() -> None:
     received: list[tuple[int, list[Detection]]] = []
+    requested_thresholds: list[float] = []
     candidates = [
         Detection(box=(0.0, 0.0, 1.0, 1.0), confidence=0.0499),
         Detection(box=(1.0, 0.0, 2.0, 1.0), confidence=0.05),
@@ -31,12 +32,16 @@ def test_保存するのは信頼度0_05以上の候補だけ() -> None:
     result = run_job(
         start=0,
         frames=frames(0, 0),
-        detect=lambda rgb, min_threshold: list(candidates),
+        detect=lambda rgb, min_threshold: (
+            requested_thresholds.append(min_threshold) or list(candidates)
+        ),
         on_frame=lambda index, detections: received.append((index, detections)),
         should_stop=lambda: False,
     )
 
     assert result == Completed()
+    # 検出器には保存の下限 0.05 を渡し、返った候補も 0.05 以上だけを残す
+    assert requested_thresholds == [0.05]
     assert received == [(0, [candidates[1], candidates[2]])]
 
 

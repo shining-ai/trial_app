@@ -9,7 +9,8 @@ from typing import Annotated
 from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
 
-from video_node.features.analysis.dependencies import LookupDetections, get_lookup
+from video_node.features.analysis.dependencies import get_lookup
+from video_node.features.analysis.frame_lookup import LookupDetections
 from video_node.features.pipeline import service
 from video_node.features.pipeline.execution import ReadFrame
 from video_node.features.pipeline.node_types import NODE_TYPES, NodeType
