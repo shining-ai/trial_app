@@ -1,14 +1,14 @@
-import react from "@vitejs/plugin-react";
-import { defineConfig } from "vite";
+import react from '@vitejs/plugin-react'
+import { defineConfig } from 'vite'
+
+// /api はバックエンドへ中継する。Docker Compose ではサービス名、ローカルでは localhost を指す
+const apiProxyTarget = process.env.API_PROXY_TARGET ?? 'http://localhost:8000'
 
 export default defineConfig({
   plugins: [react()],
   server: {
+    host: true,
     port: 5173,
-    // e2e コンテナからはサービス名 frontend でアクセスする
-    allowedHosts: ["frontend"],
-    proxy: {
-      "/api": process.env.BACKEND_URL ?? "http://localhost:8000",
-    },
+    proxy: { '/api': apiProxyTarget },
   },
-});
+})

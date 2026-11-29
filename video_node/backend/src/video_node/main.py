@@ -1,24 +1,35 @@
-import os
-from contextlib import asynccontextmanager
+"""FastAPI アプリの組み立て（受け口）。機能ごとのルーターはここに登録する。"""
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 
-from video_node.config import Settings, load_settings
-from video_node.health.health_router import router as health_router
+from video_node.features.pipeline.controller import router as pipeline_router
+from video_node.features.videos.controller import router as videos_router
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
-    """設定を受け取り、ルートを登録したアプリを作る。"""
-    settings = settings or load_settings(os.environ)
+def create_app() -> FastAPI:
+    """アプリを生成する。テストごとに独立したインスタンスを作れるよう関数にしている。"""
+    app = FastAPI(title="video-node")
 
-    @asynccontextmanager
-    async def lifespan(app_: FastAPI):
-        settings.data_dir.mkdir(parents=True, exist_ok=True)
-        yield
+    @app.exception_handler(RequestValidationError)
+    def validation_error(_: Request, e: RequestValidationError) -> JSONResponse:
+        """422 の形は FastAPI 標準（detail の配列）のまま、入力値のエコーだけ省く。
 
-    app = FastAPI(title="動画AI解析ノードアプリ", lifespan=lifespan)
-    app.state.settings = settings
-    app.include_router(health_router)
+        標準の応答は不正な入力値（`input`）をそのまま載せる。
+        NaN があると JSON にできず 500 になるため載せない。
+        """
+        detail = [
+            {"type": item["type"], "loc": item["loc"], "msg": item["msg"]} for item in e.errors()
+        ]
+        return JSONResponse(status_code=422, content={"detail": detail})
+
+    @app.get("/api/health")
+    def health() -> dict[str, str]:
+        return {"status": "ok"}
+
+    app.include_router(videos_router)
+    app.include_router(pipeline_router)
     return app
 
 

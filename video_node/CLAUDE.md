@@ -1,48 +1,81 @@
-# 動画AI解析ノードアプリ
+# Video Node
 
-動画の解析処理をノードとしてUI上でつなぎ、実行して各ノードの出力を確認できる、1人で使うWebアプリ。
-最初の解析は「動画入力 → 物体検出 → トラッキング → 枠描画」の流れ。パラメータを変えたノードとその下流だけを再実行する。
+映像 AI のパイプライン（動画入力 → 人物検出 → 追跡 → 描画など）をブラウザ上でノードをつないで組み、各ノードの途中結果をノード上のプレビューで確かめる、開発者本人向けの検証ツール。
+本ファイルは AI コーディングエージェント向けの地図である。詳細は抱え込まず、どこに何があるかを指し示す索引に徹する。
 
 ## 技術スタック
-- バックエンド: Python 3.12 + FastAPI + Pydantic v2(パッケージ管理は uv)
-- 解析: AIはすべてローカルのGPU(CUDA)で動かす。物体検出は Ultralytics YOLO、トラッキングと枠描画は supervision(ByteTrack)、動画の変換は FFmpeg
-- フロントエンド: TypeScript + React + Vite、ノードエディタは React Flow、状態管理は Zustand、API取得は TanStack Query、スタイルは Tailwind CSS
-- 保存: ワークフローは JSON ファイル、実行履歴は SQLite(SQLAlchemy)、各ノードの出力ファイルはディスク(`data/`)に置く
-- 実行環境: Docker Compose(アプリは `backend` と `frontend` の2サービス、E2Eテストは `e2e` サービスで実行する。backend は NVIDIA Container Toolkit 経由でGPUを使う)
-- テスト: pytest(バックエンド)、Vitest + Testing Library(フロントエンド)、Playwright(E2E。ブラウザでノードをつないで実行し、出力が表示されるまでを通しで確認する)
+
+- バックエンド: Python 3.12 / FastAPI / uvicorn。依存管理は uv。推論はローカル GPU（RTX 3070, 8 GB）
+- フロントエンド: TypeScript / React 19 / Vite / React Flow（`@xyflow/react`）
+- 保存: DB なし。グラフは JSON ファイル、入力動画はファイル（`data/`、Git 管理外）
+- テスト: 単体は pytest（backend）と Vitest + Testing Library（frontend）。E2E は Playwright（ルート）
+- リント: ruff（backend）、oxlint + `tsc -b`（frontend）
+- 起動: Docker Compose（`compose.yaml`。backend に GPU を予約し、frontend は `/api` を backend へ中継する）
 
 ## ディレクトリ構成
-- `compose.yaml` — サービス定義(E2Eテスト用の `e2e` を含む)、GPU割り当て、`data/` のマウント
-- `backend/src/video_node/node_core/` — ノードの基底クラス、ポートの型、ノードの登録
-- `backend/src/video_node/nodes/` — ノードの本体(1ノード1ファイル。追加するとカタログに自動で載る)
-- `backend/src/video_node/graph/` — ワークフローのデータ型、検証(循環・型の不一致)、実行順の決定
-- `backend/src/video_node/execution/` — グラフの実行、結果のキャッシュ、実行キュー、進捗イベント
-- `backend/src/video_node/artifacts/` — ノード出力ファイルの保存と配信
-- `backend/src/video_node/workflows/` — ワークフローの保存と読み込みのAPI
-- `backend/src/video_node/runs/` — 実行の開始・状態取得のAPIと、WebSocketによる進捗配信
-- `backend/src/video_node/catalog/` — 利用できるノード一覧のAPI
-- `backend/src/video_node/health/` — 稼働確認のAPI(コンテナのヘルスチェックとE2Eの起動待ちに使う)
-- `backend/tests/` — バックエンドのテスト(`unit/` と `integration/` に分け、それぞれ `src/video_node/` と同じ構成。短いサンプル動画を含む)
-- `frontend/src/features/` — 機能ごとの画面(editor: キャンバス、node-card: ノード表示とパラメータ、node-palette: ノード追加、run: 実行と進捗、output-viewer: 出力の型ごとのビューア、workflows: 保存と読み込み、health: バックエンドとの接続表示)
-- `frontend/src/shared/` — API呼び出しの共通処理と、OpenAPIから自動生成した型
-- `frontend/tests/unit/` — フロントエンドの単体テスト(`src/` と同じ構成)
-- `e2e/` — Playwrightによるアプリ全体の通しテスト
-- `data/` — ワークフローJSON、ノード出力、モデルの重み、SQLite(git管理外)
-- `.claude/rules/` — 開発ルール
-- `docs/product.md` — プロダクトの目的、対象ユーザー、ゴール
-- `docs/requirements/` — 機能ごとの要件定義
+
+- `backend/src/video_node/` — バックエンド。`main.py` がアプリの組み立て、`features/<機能名>/` に 1 機能 1 フォルダ、`lib/` に機能横断の基盤
+- `backend/tests/unit/` — バックエンドの単体テスト。`src/video_node/` のパスを再現する
+- `backend/tests/integration/` — ファイル I/O を含む結合テスト（GPU なし。一時ディレクトリに動画を作る）
+- `backend/scripts/` — 開発用スクリプト（`make_e2e_videos.py`: E2E 用の動画を `data/videos/` に作る）
+- `frontend/src/` — フロントエンド。`features/<機能名>/` に 1 機能 1 フォルダ、`lib/` に機能横断の基盤
+- `frontend/tests/unit/` — フロントエンドの単体テスト。`src/` のパスを再現する
+- `e2e/` — E2E テスト（シナリオ単位）。設定はルートの `playwright.config.ts`
+- `data/` — 入力動画（`videos/`）とグラフ JSON（`graphs/`）。Git 管理外。`videos/` はコンテナの `/data/videos` に読み取り専用でマウントする。`e2e-` で始まる動画名は E2E 用に予約
+- `docs/requirements/` — 要件定義。`product.md` がプロダクトの輪郭、機能ごとに 1 ファイル
+- `docs/adr/` — 設計判断の記録（ADR）。覆った決定も消さず Superseded にする
+- `docs/pr/` — PR 本文の下書き（`/2-build` が書き、`/3-ship` が投稿する）
+- `docs/harness/` — 開発フロー（`workflow.md`）・チェックリスト・人間向けの手引き（`manual.md`）・用語・設計方針。ハーネス自身の説明
+- `.claude/rules/` — 開発ルール。対象パスに一致したとき自動で読み込まれる
+- `.claude/agents/` — レビュー用サブエージェント（観点ごとに 1 体、読み取り専用。`codex-reviewer` は別系統の Codex を呼ぶ）
+- `.claude/scripts/` — スキル・エージェントが使うスクリプト（`codex-review.sh`: 差分を Codex に読み取り専用でレビューさせる）
+- `AGENTS.md` — Codex など他ツール向けの入口。本ファイルを指すだけで中身は持たない
+- `.claude/skills/` — 手順（開始・自律の作成・出荷の 3 段、TDD、動作確認、リファクタリング）
+- `.claude/plans/` — プランドキュメント。1 機能 1 ファイル（`NN-<slug>.md`）
 
 ## 主要コマンド
-- `docker compose up --build` — アプリ起動
-- `docker compose down` — アプリ停止
-- `docker compose run --rm --build backend pytest` — バックエンドのテスト
-- `docker compose run --rm --build frontend npx vitest run` — フロントエンドのテスト
-- `docker compose run --rm --build e2e` — E2Eテスト(backend と frontend を起動し、起動完了を待ってから実行する)
-- `docker compose logs -f backend` — バックエンドのログ確認
-- `docker compose logs -f frontend` — フロントエンドのログ確認
-- `docker compose logs --no-color --tail=200 backend` — 直近のログを追従せずに取得する(`frontend` も同様。特定の実行は `| grep <run_id>` で絞る)
-- `docker compose ps` — コンテナの起動状態とヘルスチェックの結果
-- `docker compose exec backend nvidia-smi` — コンテナから見えるGPUとメモリの使用状況
-- `python3 -m sqlite3 data/runs.sqlite "<SQL>"` — 実行履歴とノード結果のDBを照会する(アプリを起動していなくても読める)
-- `ls -R data/workflows data/artifacts` — 保存したワークフローとノード出力の一覧(中身はファイルを直接読む)
-- `curl -s http://localhost:8000/<APIのパス>` — 起動中のAPIの応答を確認する(`/openapi.json` でエンドポイント一覧)
+
+ここに書いたコマンドが `.claude/rules/testing.md` の表の正本になる。
+- 起動: `docker compose up --build`（UI は http://localhost:5173、API は http://localhost:8000）
+- 単体（backend）: `cd backend && uv run pytest`
+- 単体（frontend）: `cd frontend && npm test`
+- E2E: `npx playwright test`（ルートで実行。未起動なら Docker Compose を立ち上げる）
+- リント（backend）: `cd backend && uv run ruff check . && uv run ruff format --check .`
+- リント・型（frontend）: `cd frontend && npm run lint && npm run typecheck`
+
+## 開発の進め方
+
+1 機能は `docs/harness/workflow.md` の流れで作る。人間が関わるのは最初と最後だけ。途中で口頭の追加要件を足さない（要件を変えるなら要件定義を直して `/2-build` からやり直す）。
+
+| 段 | スキル |
+| --- | --- |
+| 最初: 要件・受け入れシナリオ・技術方針を人間と決める（Step 1） | `/1-kickoff` |
+| 途中: プラン → レビュー → 受け入れテストの固定 → 実装 → テスト → 実装レビュー → 動作確認 → 完成報告を自律で（Step 2〜8 前半） | `/2-build`（TDD の歩幅は `/tdd`） |
+| 最後: 人間が完成報告を確認し、push・PR（Step 8） | `/3-ship` |
+| 定期 テスト駆動リファクタリング | `/refactor` |
+
+## 開発ルールの適用
+
+ファイルを読む・変更する・レビューするときは、対象パスに一致するルールを先に読む。複数一致したらすべて適用する。
+
+| 対象 | 必ず読むルール |
+| --- | --- |
+| 実装コード（`backend/src/**`, `frontend/src/**`） | `.claude/rules/architecture.md`, `.claude/rules/logging.md` |
+| テスト（`backend/tests/**`, `frontend/tests/**`, `e2e/**`, テスト設定） | `.claude/rules/testing.md` |
+| 要件・プラン・ADR・本ファイル・ルール | `.claude/rules/documents.md` |
+| プルリクエスト前・レビュー実行時 | `.claude/rules/review.md` |
+
+ルールと要件定義・プランが矛盾した場合は、推測で進めず作業を止めて矛盾を報告する。
+
+## 守ること
+
+- 要件（振る舞い・受け入れ基準）に関わる不明点は推測で埋めず、止まって質問する。後から戻せる技術判断は推奨案で決め、プランの「判断ログ」に記録する（`/2-build` の 2）
+- ライブラリ・API・設定キーの名前は実在する定義（ソース・公式ドキュメント）から引く。不明なら読んでから書く
+- テストが通っただけ・ビルドが通っただけで完了と言わない。実行して出力（ログ・応答・画面）を示す（`/verify-run`）
+- main では直接作業しない。機能の作業は `/1-kickoff` が切る `feature/<機能名>` で行う
+- commit は、機能ブランチで関所を通ったときだけ AI が行ってよい（手順は `docs/harness/workflow.md`「関所のコミット」）。それ以外の commit と、push・マージ・PR 投稿はユーザーの明示的な指示（`/3-ship` を含む）があるときだけ
+- `.env`・秘密鍵・本番の接続情報を読まない・書かない・ログやチャットに出さない
+- 単体テストは GPU・モデルの重み・実動画なしで走らせる。推論は外側の薄い層に閉じ込め、GPU を使う確認は E2E か `/verify-run` で行う
+- モデルの重み・動画は `data/` か Docker のボリュームに置き、コミットしない（`.gitignore` 済み）
+- 検出モデルの重み（`yolo11m.pt`）は初回の推論時に名前付きボリューム `models`（`/models`）へ自動ダウンロードされる（ADR-0002）。壊れたら `docker compose down && docker volume rm video_node_models` で消して取り直す
+- 回答は日本語。コードのコメントと docstring も日本語。識別子・ログ・UI 以外の文字列は英語

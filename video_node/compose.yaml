@@ -1,16 +1,22 @@
+# 開発環境。`docker compose up --build` で backend（GPU）と frontend を起動する
 services:
   backend:
     build: ./backend
-    command: uvicorn video_node.main:app --app-dir src --host 0.0.0.0 --port 8000 --reload
     ports:
-      - "8000:8000"
-    environment:
-      DATA_DIR: /data
-      TZ: Asia/Tokyo
+      # ローカルホストだけに公開する（LAN からは開けない）
+      - "127.0.0.1:8000:8000"
     volumes:
-      - ./backend:/app
-      # ホストからも data/ を直接読めるように(SQLite の照会など)バインドマウントする
-      - ./data:/data
+      # ソースはホットリロードのためマウントする
+      - ./backend/src:/app/src
+      # 入力動画は読み取り専用（Git 管理外）
+      - ./data/videos:/data/videos:ro
+      # 人物検出モデルの重み。初回の読み込みで取得され、コンテナを消しても残る
+      - models:/models
+    environment:
+      VIDEO_NODE_DATA_DIR: /data
+      VIDEO_NODE_MODEL_PATH: /models/yolo11m.pt
+      # 不足パッケージの自動インストールを禁止する（依存は pyproject.toml と uv.lock で固定）
+      YOLO_AUTOINSTALL: "False"
     deploy:
       resources:
         reservations:
@@ -20,43 +26,23 @@ services:
               capabilities: [gpu]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health')"]
-      # 起動中(start_period)は1秒ごとに確かめて早く healthy にし、起動後は5分ごとに減らす
-      interval: 5m
+      interval: 5s
       timeout: 3s
-      retries: 3
-      start_period: 60s
-      start_interval: 1s
+      retries: 20
 
   frontend:
     build: ./frontend
     ports:
-      - "5173:5173"
-    environment:
-      BACKEND_URL: http://backend:8000
+      - "127.0.0.1:5173:5173"
     volumes:
       - ./frontend:/app
-      # イメージ内でインストールした node_modules をマウントで隠さない
+      # node_modules はイメージ内のものを使う（ホストの node_modules で上書きしない）
       - /app/node_modules
-    healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://localhost:5173').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
-      # 起動中(start_period)は1秒ごとに確かめて早く healthy にし、起動後は5分ごとに減らす
-      interval: 5m
-      timeout: 3s
-      retries: 3
-      start_period: 60s
-      start_interval: 1s
-
-  # E2Eテスト専用。`docker compose run` で呼んだときだけ動き、backend と frontend の起動を待ってから実行する
-  e2e:
-    build: ./e2e
-    profiles: ["e2e"]
     environment:
-      BASE_URL: http://frontend:5173
-    volumes:
-      - ./e2e:/e2e
-      - /e2e/node_modules
+      API_PROXY_TARGET: http://backend:8000
     depends_on:
       backend:
         condition: service_healthy
-      frontend:
-        condition: service_healthy
+
+volumes:
+  models:
