@@ -1,0 +1,48 @@
+# 開発環境。`docker compose up --build` で backend（GPU）と frontend を起動する
+services:
+  backend:
+    build: ./backend
+    ports:
+      # ローカルホストだけに公開する（LAN からは開けない）
+      - "127.0.0.1:8000:8000"
+    volumes:
+      # ソースはホットリロードのためマウントする
+      - ./backend/src:/app/src
+      # 入力動画は読み取り専用（Git 管理外）
+      - ./data/videos:/data/videos:ro
+      # 人物検出モデルの重み。初回の読み込みで取得され、コンテナを消しても残る
+      - models:/models
+    environment:
+      VIDEO_NODE_DATA_DIR: /data
+      VIDEO_NODE_MODEL_PATH: /models/yolo11m.pt
+      # 不足パッケージの自動インストールを禁止する（依存は pyproject.toml と uv.lock で固定）
+      YOLO_AUTOINSTALL: "False"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "127.0.0.1:5173:5173"
+    volumes:
+      - ./frontend:/app
+      # node_modules はイメージ内のものを使う（ホストの node_modules で上書きしない）
+      - /app/node_modules
+    environment:
+      API_PROXY_TARGET: http://backend:8000
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  models:

@@ -1,0 +1,37 @@
+# 秘密情報・個人設定（AI にも読ませない。.claude/settings.json の deny と対）
+.env
+.env.*
+!.env.example
+.claude/settings.local.json
+
+# 依存・ビルド成果物・テストの生成物
+**/node_modules/
+**/__pycache__/
+**/.venv/
+**/dist/
+**/build/
+**/coverage/
+test-results/
+playwright-report/
+*.log
+
+# 実行時の生成物
+outputs/
+
+# WSL がコピー時に作る付随ファイル
+*:Zone.Identifier
+
+# OS・エディタ
+.DS_Store
+
+# 入力動画・グラフ JSON・モデルの重み（大きい・個人のデータ。ディレクトリだけ残す）
+data/**
+!data/videos/
+!data/graphs/
+!data/**/.gitkeep
+*.pt
+*.onnx
+
+# Python ツールのキャッシュ
+.pytest_cache/
+.ruff_cache/

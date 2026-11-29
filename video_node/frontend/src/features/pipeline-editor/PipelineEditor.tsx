@@ -1,0 +1,300 @@
+// ノードエディタ本体。キャンバス・パレット・フレーム指定を持ち、グラフ・フレーム・しきい値・動画の変化で
+// 全ノードを「処理中」にしてから実行する。表示する結果は「今の指定」に対するものだけ（古い結果は出さない）。
+import {
+  ReactFlow,
+  useEdgesState,
+  useNodesState,
+  type Connection,
+  type Edge,
+  type Node,
+  type NodeTypes,
+  type OnNodesChange,
+} from '@xyflow/react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { ApiError } from '../../lib/api'
+import { logError } from '../../lib/logger'
+import { canConnect, canPlaceNode } from './connection'
+import { requestFailureMessage } from './errorMessages'
+import { FrameControl } from './FrameControl'
+import { fetchNodeTypes, fetchVideoNames, graphErrorCodes, runPipeline } from './pipeline.api'
+import type {
+  GraphEdge,
+  NodeRunState,
+  NodeTypeDefinition,
+  ParamValue,
+  PipelineGraph,
+  RunResponse,
+} from './pipeline.types'
+import { PersonDetectorNode, type PersonDetectorNodeData } from './PersonDetectorNode'
+import {
+  collectFrameCounts,
+  defaultParams,
+  nodeView,
+  placeNode,
+  selectedVideos,
+  videoParamChanged,
+} from './pipelineGraph'
+import { createRunScheduler, type RunOutcome } from './runScheduler'
+import { VideoInputNode, type VideoInputNodeData } from './VideoInputNode'
+
+// ノード種別 → 表示コンポーネント。種別の増減に合わせてここだけを直す
+const nodeTypes = {
+  video_input: VideoInputNode,
+  person_detector: PersonDetectorNode,
+} as unknown as NodeTypes
+
+// 保存するノードの中身は params だけ。結果などの表示用の値は描画のたびに作る
+type StoredData = { params: Record<string, ParamValue> }
+type StoredNode = Node<StoredData>
+
+export type InitialGraph = {
+  nodes: { id: string; type: string; position: { x: number; y: number }; params: Record<string, ParamValue> }[]
+  edges: GraphEdge[]
+}
+
+type Props = {
+  // 最初から置いておくグラフ（画面の再読み込みで消える運用なので、通常は空）
+  initialGraph?: InitialGraph
+}
+
+type RunSpec = {
+  key: string
+  frameIndex: number
+  graph: PipelineGraph
+  // ノード ID → 選択中の動画名（総フレーム数の記録に使う）
+  videoNames: Record<string, string>
+}
+
+type Outcome = { key: string; ok: true; response: RunResponse } | { key: string; ok: false; error: unknown }
+
+// E2E がデータ属性で数えられるよう、接続の <g> に testid を付ける
+// （型定義は data-* を許さないため、型を経由して渡す）
+const edgeDomAttributes = { 'data-testid': 'edge' } as unknown as Edge['domAttributes']
+
+function makeEdge(edge: GraphEdge): Edge {
+  return {
+    id: `${edge.source}:${edge.sourcePort}->${edge.target}:${edge.targetPort}`,
+    source: edge.source,
+    sourceHandle: edge.sourcePort,
+    target: edge.target,
+    targetHandle: edge.targetPort,
+    domAttributes: edgeDomAttributes,
+  }
+}
+
+function toGraphEdge(edge: Edge): GraphEdge {
+  return {
+    source: edge.source,
+    sourcePort: edge.sourceHandle ?? '',
+    target: edge.target,
+    targetPort: edge.targetHandle ?? '',
+  }
+}
+
+export function PipelineEditor({ initialGraph }: Props) {
+  const [definitions, setDefinitions] = useState<NodeTypeDefinition[] | null>(null)
+  const [videos, setVideos] = useState<string[] | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  // ノードと接続の変更（移動・選択・削除）は React Flow の変更通知を専用のフックで反映する
+  const [nodes, setNodes, onNodesChange] = useNodesState<StoredNode>(
+    (initialGraph?.nodes ?? []).map((node) => ({
+      id: node.id,
+      type: node.type,
+      position: node.position,
+      data: { params: node.params },
+    })),
+  )
+  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>((initialGraph?.edges ?? []).map(makeEdge))
+  const [frameIndex, setFrameIndex] = useState(0)
+  // このページで総フレーム数を知っている動画（動画名 → 総数）
+  const [frameCounts, setFrameCounts] = useState<Record<string, number>>({})
+  const [outcome, setOutcome] = useState<Outcome | null>(null)
+  const [nextNodeNumber, setNextNodeNumber] = useState(1)
+
+  const [scheduler] = useState(() =>
+    createRunScheduler<RunSpec, RunResponse>({
+      execute: (spec) => runPipeline({ frameIndex: spec.frameIndex, graph: spec.graph }),
+      onOutcome: (result: RunOutcome<RunSpec, RunResponse>) => {
+        if (result.ok) {
+          setOutcome({ key: result.spec.key, ok: true, response: result.value })
+          const counts = collectFrameCounts(result.spec.videoNames, result.value.nodes ?? {})
+          setFrameCounts((previous) => ({ ...previous, ...counts }))
+          return
+        }
+        setOutcome({ key: result.spec.key, ok: false, error: result.error })
+        logError('pipeline.run', {
+          frameIndex: result.spec.frameIndex,
+          status: result.error instanceof ApiError ? result.error.status : undefined,
+          codes: graphErrorCodes(result.error),
+          err: result.error,
+        })
+      },
+    }),
+  )
+
+  useEffect(() => {
+    let cancelled = false
+    fetchNodeTypes().then(
+      (loaded) => {
+        if (!cancelled) setDefinitions(loaded)
+      },
+      (error: unknown) => {
+        logError('pipeline.fetchNodeTypes', { err: error })
+        if (!cancelled) setLoadError(requestFailureMessage(error))
+      },
+    )
+    fetchVideoNames().then(
+      (loaded) => {
+        if (!cancelled) setVideos(loaded)
+      },
+      (error: unknown) => {
+        logError('pipeline.fetchVideos', { err: error })
+        if (!cancelled) setLoadError(requestFailureMessage(error))
+      },
+    )
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const graph = useMemo<PipelineGraph>(
+    () => ({
+      nodes: nodes.map((node) => ({ id: node.id, type: node.type ?? '', params: node.data.params })),
+      edges: edges.map(toGraphEdge),
+    }),
+    [nodes, edges],
+  )
+  const videoNames = useMemo(() => selectedVideos(definitions, graph.nodes), [definitions, graph])
+  const hasVideo = Object.keys(videoNames).length > 0
+  // 位置や選択は含めない。実行の結果に影響する指定だけをキーにする
+  const key = JSON.stringify({ frameIndex, graph })
+
+  // 指定が変わったら実行を依頼する。動画が未選択なら実行しない。
+  // 同じ指定を続けて依頼しない（描画のたびに graph が作り直されるため、キーで判定する）
+  const requestedKey = useRef<string | null>(null)
+  useEffect(() => {
+    if (!hasVideo) {
+      requestedKey.current = null
+      return
+    }
+    if (requestedKey.current === key) {
+      return
+    }
+    requestedKey.current = key
+    scheduler.request({ key, frameIndex, graph, videoNames })
+  }, [key, hasVideo, frameIndex, graph, videoNames, scheduler])
+
+  // 表示する結果は今の指定（key）に対するものだけ。違えば「処理中」（古い結果を消す。FR-010）
+  const current = outcome?.key === key ? outcome : null
+  const processing = hasVideo && current === null
+  const results: Record<string, NodeRunState> = current?.ok ? current.response.nodes : {}
+  const failureMessage = current && !current.ok ? requestFailureMessage(current.error) : null
+  const message = loadError ?? failureMessage
+
+  const selectedVideo = Object.values(videoNames)[0]
+  const frameCount = selectedVideo === undefined ? undefined : frameCounts[selectedVideo]
+
+  const addNode = (type: string) => {
+    const definition = definitions?.find((item) => item.type === type)
+    if (!definitions || !definition || !canPlaceNode(definitions, graph, type)) {
+      return
+    }
+    const placed = placeNode(type, new Set(nodes.map((node) => node.id)), nextNodeNumber, nodes.length)
+    setNextNodeNumber(placed.nextNumber)
+    setNodes((previous) => [
+      ...previous,
+      { id: placed.id, type, position: placed.position, data: { params: defaultParams(definition) } },
+    ])
+  }
+
+  const handleParamChange = (nodeId: string, paramId: string, value: ParamValue) => {
+    const node = nodes.find((item) => item.id === nodeId)
+    const definition = definitions?.find((item) => item.type === node?.type)
+    setNodes((previous) =>
+      previous.map((item) =>
+        item.id === nodeId ? { ...item, data: { params: { ...item.data.params, [paramId]: value } } } : item,
+      ),
+    )
+    // 動画を切り替えたらフレームは 0 に戻す（FR-005）
+    if (node && videoParamChanged(definition, node.data.params, paramId, value)) {
+      setFrameIndex(0)
+    }
+  }
+
+  const toCandidate = (connection: Connection | Edge) => ({
+    source: connection.source,
+    sourcePort: connection.sourceHandle ?? '',
+    target: connection.target,
+    targetPort: connection.targetHandle ?? '',
+  })
+
+  const isValidConnection = (connection: Connection | Edge) =>
+    definitions !== null && canConnect(definitions, graph, toCandidate(connection))
+
+  const handleConnect = (connection: Connection) => {
+    const candidate = toCandidate(connection)
+    if (definitions === null || !canConnect(definitions, graph, candidate)) {
+      return
+    }
+    setEdges((previous) => [...previous, makeEdge(candidate)])
+  }
+
+  const viewNodes: Node[] = (definitions === null ? [] : nodes).map((node) => {
+    const definition = definitions?.find((item) => item.type === node.type)
+    if (!definition) {
+      return node
+    }
+    // どの種別にも同じ形のデータを渡し、各コンポーネントが必要な項目だけを使う（種別名で分岐しない）
+    const selectedName = videoNames[node.id]
+    const data: VideoInputNodeData & PersonDetectorNodeData = {
+      definition,
+      params: node.data.params,
+      ...nodeView(definition, node.id, graph.edges, results, processing),
+      videos,
+      frameCountKnown: selectedName !== undefined && frameCounts[selectedName] !== undefined,
+      onParamChange: handleParamChange,
+    }
+    return { ...node, data }
+  })
+
+  return (
+    <div className="pipeline-editor">
+      <div className="pipeline-toolbar">
+        <fieldset aria-label="ノードの一覧" disabled={definitions === null}>
+          {definitions === null && !loadError && <span>読み込み中</span>}
+          {definitions?.map((definition) => (
+            <button
+              key={definition.type}
+              type="button"
+              data-testid={`palette-${definition.type}`}
+              disabled={!canPlaceNode(definitions, graph, definition.type)}
+              onClick={() => addNode(definition.type)}
+            >
+              {definition.label}
+            </button>
+          ))}
+        </fieldset>
+        {frameCount !== undefined && (
+          <FrameControl frameCount={frameCount} value={frameIndex} onChange={setFrameIndex} />
+        )}
+        {message && (
+          <div role="alert" className="pipeline-error">
+            {message}
+          </div>
+        )}
+      </div>
+      <div className="pipeline-canvas">
+        <ReactFlow
+          nodes={viewNodes}
+          edges={edges}
+          nodeTypes={nodeTypes}
+          onNodesChange={onNodesChange as OnNodesChange}
+          onEdgesChange={onEdgesChange}
+          onConnect={handleConnect}
+          isValidConnection={isValidConnection}
+          deleteKeyCode="Delete"
+        />
+      </div>
+    </div>
+  )
+}
