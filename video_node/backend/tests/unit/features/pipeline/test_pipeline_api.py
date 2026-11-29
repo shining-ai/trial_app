@@ -19,7 +19,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from video_node.features.pipeline.controller import get_read_frame
-from video_node.features.pipeline.detections import Detection
+from video_node.features.analysis.detections import Detection
 from video_node.features.pipeline.detector import GpuUnavailableError, get_detector
 from video_node.features.pipeline.execution import FrameData
 from video_node.features.videos import service as videos_service

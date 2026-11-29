@@ -9,7 +9,7 @@ from typing import Any
 import numpy as np
 import pytest
 
-from video_node.features.pipeline.detections import Detection
+from video_node.features.analysis.detections import Detection
 from video_node.features.pipeline.detector import GpuUnavailableError
 from video_node.features.pipeline.execution import FrameData, execute_graph
 from video_node.features.pipeline.request_models import Graph, NodeStatus

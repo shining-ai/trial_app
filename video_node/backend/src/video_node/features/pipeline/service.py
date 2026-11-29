@@ -7,7 +7,7 @@
 import time
 import uuid
 
-from video_node.features.pipeline.detections import Detection
+from video_node.features.analysis.detections import Detection
 from video_node.features.pipeline.execution import (
     Detect,
     FrameData,

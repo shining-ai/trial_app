@@ -13,7 +13,7 @@ from typing import Any
 
 import numpy as np
 
-from video_node.features.pipeline.detections import Detection
+from video_node.features.analysis.detections import Detection
 from video_node.lib.config import get_model_path
 from video_node.lib.errors import DomainError
 from video_node.lib.logging import log_event

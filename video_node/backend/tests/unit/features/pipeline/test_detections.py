@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from video_node.features.pipeline.detections import Detection, filter_by_threshold
+from video_node.features.analysis.detections import Detection, filter_by_threshold
 
 
 def _detections(confidences: list[float]) -> list[Detection]:
