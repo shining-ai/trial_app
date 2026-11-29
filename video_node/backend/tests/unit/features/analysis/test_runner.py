@@ -1,6 +1,7 @@
 """解析の runner と service の受け入れテスト（シナリオ 2-1・2-2）。
 
-差し替えるのは runner の外側の依存（動画の説明・フレームの列・検出器）だけ。store は一時ディレクトリの本物を使う。
+差し替えるのは runner の外側の依存（動画の説明・フレームの列・検出器）だけ。
+store は一時ディレクトリの本物を使う。
 スレッドとの同期は threading.Event で行い、時間では待たない。
 期待値の出典は `docs/requirements/batch-analysis.md` シナリオ 2-1・2-2 とプラン 02 の 5 章 B1・B2。
 """
@@ -70,7 +71,7 @@ def store(tmp_path: Path) -> AnalysisStore:
     return AnalysisStore(tmp_path / "analyses")
 
 
-def test_解析中は処理済みのフレームの結果と未処理の未解析が引け_中断すると前の結果に戻り保存されない(
+def test_解析中は処理済みの結果と未処理の未解析が引け_中断すると前の結果に戻り保存されない(
     store: AnalysisStore,
 ) -> None:
     previous = save_previous_result(store)

@@ -13,7 +13,11 @@ import numpy as np
 import pytest
 
 from video_node.features.videos.frame_index import FrameOutOfRangeError
-from video_node.features.videos.video_reader import VideoUnreadableError, read_video_frame
+from video_node.features.videos.video_reader import (
+    VideoUnreadableError,
+    iter_video_frames,
+    read_video_frame,
+)
 
 WIDTH = 64
 HEIGHT = 48
@@ -191,3 +195,16 @@ def test_先頭は並べ替えが無く後半にBフレームが現れるAVIで�
     ]
 
     assert wrong == []
+
+
+def test_順の読み出しは範囲のフレームを番号どおりに1枚ずつ返す(tmp_path: Path) -> None:
+    # 輝度は「番号 × 20」なので 12 フレームまで見分けられる。B フレームのある GOP の途中から始める
+    video = tmp_path / "twelve.mp4"
+    _write_video(video, 12)
+
+    frames = list(iter_video_frames(video, 3, 8))
+
+    assert [index for index, _ in frames] == [3, 4, 5, 6, 7, 8]
+    for index, frame in frames:
+        assert _mean_luma(frame.rgb) == pytest.approx(index * LUMA_STEP, abs=LUMA_TOLERANCE)
+        assert frame.frame_count == 12

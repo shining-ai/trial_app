@@ -10,6 +10,8 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict
 from pydantic.alias_generators import to_camel
 
+from video_node.features.analysis.constants import MIN_SAVED_CONFIDENCE
+
 
 class _DefinitionModel(BaseModel):
     """定義の共通設定。camelCase の別名で出力し、値は変更不可にする。"""
@@ -85,7 +87,11 @@ PERSON_DETECTOR = NodeType(
     max_instances=None,
     inputs=(InputPort(id=IMAGE_PORT_ID, data_type=_IMAGE_DATA_TYPE, max_connections=1),),
     outputs=(OutputPort(id=DETECTIONS_PORT_ID, data_type="detections"),),
-    params=(NumberParam(id=THRESHOLD_PARAM_ID, min=0.0, max=1.0, step=0.05, default=0.5),),
+    params=(
+        NumberParam(
+            id=THRESHOLD_PARAM_ID, min=MIN_SAVED_CONFIDENCE, max=1.0, step=0.05, default=0.5
+        ),
+    ),
 )
 
 # 画面のパレットに並ぶ順

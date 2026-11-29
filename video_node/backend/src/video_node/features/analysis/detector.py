@@ -51,11 +51,6 @@ _load_lock = threading.Lock()
 _infer_lock = threading.Lock()
 
 
-def get_detector():
-    """FastAPI の依存。テストでは `app.dependency_overrides` で差し替える。"""
-    return detect_persons
-
-
 def detect_persons(rgb: np.ndarray, min_threshold: float) -> list[Detection]:
     """RGB のフレームから人物を検出する。
 
@@ -101,7 +96,7 @@ def _get_model() -> Any:
             raise error
         try:
             path = get_model_path()
-        except Exception as e:  # 設定の不足は run 全体の 500 にせず、検出ノードの失敗にとどめる
+        except Exception as e:  # 設定の不足も解析の失敗（model_unavailable）として画面に出す
             log_event("detector.load", err=e)
             raise ModelUnavailableError("model path is not configured") from e
         started = time.perf_counter()

@@ -15,9 +15,9 @@ from typing import Any
 import numpy as np
 import pytest
 
-from video_node.features.pipeline import detector
+from video_node.features.analysis import detector
 from video_node.features.analysis.detections import Detection
-from video_node.features.pipeline.detector import (
+from video_node.features.analysis.detector import (
     GpuUnavailableError,
     InferenceFailedError,
     ModelUnavailableError,

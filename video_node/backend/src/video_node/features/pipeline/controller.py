@@ -1,6 +1,7 @@
 """パイプラインの HTTP の受け口。service を呼ぶだけで、業務の判断は持たない。
 
-`read_frame` と検出器は FastAPI の依存として注入し、テストで差し替えられるようにする。
+`read_frame` と解析済みの検出の引き出し（analysis の `get_lookup`）は FastAPI の依存として注入し、
+テストで差し替えられるようにする。
 """
 
 from typing import Annotated
@@ -8,9 +9,9 @@ from typing import Annotated
 from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
 
+from video_node.features.analysis.dependencies import LookupDetections, get_lookup
 from video_node.features.pipeline import service
-from video_node.features.pipeline.detector import get_detector
-from video_node.features.pipeline.execution import Detect, ReadFrame
+from video_node.features.pipeline.execution import ReadFrame
 from video_node.features.pipeline.node_types import NODE_TYPES, NodeType
 from video_node.features.pipeline.request_models import (
     GraphErrorItem,
@@ -42,11 +43,11 @@ def get_node_types() -> tuple[NodeType, ...]:
 def run_pipeline(
     request: RunRequest,
     read_frame: Annotated[ReadFrame, Depends(get_read_frame)],
-    detect: Annotated[Detect, Depends(get_detector)],
+    lookup: Annotated[LookupDetections, Depends(get_lookup)],
 ) -> RunResponse | JSONResponse:
     """グラフを 1 フレーム分実行する。グラフの意味の不正は 400。"""
     try:
-        return service.run_pipeline(request, read_frame, detect)
+        return service.run_pipeline(request, read_frame, lookup)
     except service.InvalidGraphError as e:
         body = GraphErrorsResponse(
             errors=[GraphErrorItem(code=error.code, node_id=error.node_id) for error in e.errors]

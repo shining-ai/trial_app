@@ -1,9 +1,9 @@
 """パイプラインの API（`GET /api/node-types`・`POST /api/pipeline/run`）の単体テスト。
 
-TestClient を使い、差し替えるのは依存の `read_frame` と検出器だけ。
+TestClient を使い、差し替えるのは依存の `read_frame` と解析済みの検出の引き出し（lookup）だけ。
 動画名の照合を確かめるテストでは `read_frame` は本物（videos service）を使い、
 その先の PyAV の読み込み（`read_video_frame`）だけを差し替える。
-期待値はプラン 01 の 3 章 API と 5 章 API の項目。
+期待値はプラン 01 の 3 章 API と 5 章 API の項目（検出の引き出しはプラン 02 の 3 章）。
 """
 
 import base64
@@ -18,9 +18,9 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from video_node.features.pipeline.controller import get_read_frame
+from video_node.features.analysis.dependencies import get_lookup
 from video_node.features.analysis.detections import Detection
-from video_node.features.pipeline.detector import GpuUnavailableError, get_detector
+from video_node.features.pipeline.controller import get_read_frame
 from video_node.features.pipeline.execution import FrameData
 from video_node.features.videos import service as videos_service
 from video_node.features.videos.frame_index import FrameOutOfRangeError
@@ -47,15 +47,21 @@ class FakeReadFrame:
 
 
 class FakeDetect:
-    def __init__(self, detections: list[Detection] | None = None, error: Exception | None = None):
+    """解析済みの検出の引き出しの差し替え。呼び出し（動画名・フレーム番号）を記録する。"""
+
+    def __init__(
+        self, detections: list[Detection] | str | None = None, error: Exception | None = None
+    ):
         self.detections = detections if detections is not None else []
         self.error = error
-        self.calls: list[float] = []
+        self.calls: list[tuple[str, int]] = []
 
-    def __call__(self, rgb: np.ndarray, threshold: float) -> list[Detection]:
-        self.calls.append(threshold)
+    def __call__(self, video: str, frame_index: int) -> list[Detection] | str:
+        self.calls.append((video, frame_index))
         if self.error is not None:
             raise self.error
+        if isinstance(self.detections, str):
+            return self.detections
         return list(self.detections)
 
 
@@ -66,7 +72,7 @@ def _client(
     if read_frame is not None:
         app.dependency_overrides[get_read_frame] = lambda: read_frame
     if detect is not None:
-        app.dependency_overrides[get_detector] = lambda: detect
+        app.dependency_overrides[get_lookup] = lambda: detect
     return TestClient(app, raise_server_exceptions=False)
 
 
@@ -113,7 +119,7 @@ def test_ノード種別の定義がプランの値で返る() -> None:
         {
             "id": "threshold",
             "kind": "number",
-            "min": 0.0,
+            "min": 0.05,
             "max": 1.0,
             "step": 0.05,
             "default": 0.5,
@@ -131,7 +137,7 @@ def test_正常な実行は200で状態と元座標の枠と縮小した画像�
     body = response.json()
     assert re.fullmatch(r"[0-9a-f]{32}", body["runId"])
     assert read_frame.calls == [("a.mp4", 5)]
-    assert detect.calls == [0.5]
+    assert detect.calls == [("a.mp4", 5)]
 
     video = body["nodes"]["v"]
     assert video["status"] == "ok"
@@ -177,14 +183,14 @@ def test_動画の読み込み失敗はノードのerrorになり検出ノード
     assert detect.calls == []
 
 
-def test_GPUが使えないときは検出ノードがgpu_unavailableになり動画は成功する() -> None:
-    detect = FakeDetect(error=GpuUnavailableError("no cuda"))
+def test_未解析のフレームでは検出ノードがnot_analyzedになり動画は成功する() -> None:
+    detect = FakeDetect("not_analyzed")
 
     response = _client(FakeReadFrame(), detect).post("/api/pipeline/run", json=_body())
 
     nodes = response.json()["nodes"]
     assert nodes["v"]["status"] == "ok"
-    assert nodes["d"] == {"status": "error", "error": {"code": "gpu_unavailable"}}
+    assert nodes["d"] == {"status": "error", "error": {"code": "not_analyzed"}}
 
 
 @pytest.mark.parametrize("name", ["../x.mp4", "sub/a.mp4", "/etc/passwd", "a.mp4/"])

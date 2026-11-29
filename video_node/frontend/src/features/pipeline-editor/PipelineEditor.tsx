@@ -1,5 +1,6 @@
-// ノードエディタ本体。キャンバス・パレット・フレーム指定を持ち、グラフ・フレーム・しきい値・動画の変化で
-// 全ノードを「処理中」にしてから実行する。表示する結果は「今の指定」に対するものだけ（古い結果は出さない）。
+// ノードエディタ本体。キャンバス・パレット・フレーム指定・解析のパネルを持ち、グラフ・フレーム・しきい値・動画・
+// 解析の状態の変化で全ノードを「処理中」にしてから実行する。表示する結果は「今の指定」に対するものだけ。
+// 解析の状態は動画を選んだとき・解析を始めた／中断したときに取り、走っている間は一定間隔で取り直す。
 import {
   ReactFlow,
   useEdgesState,
@@ -13,8 +14,12 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ApiError } from '../../lib/api'
 import { logError } from '../../lib/logger'
+import { cancelAnalysis, fetchAnalysisStatus, startAnalysis } from './analysis.api'
+import type { AnalysisStatus } from './analysis.types'
+import { analysisRevision, isFrameProcessed } from './analysisState'
+import { AnalysisPanel } from './AnalysisPanel'
 import { canConnect, canPlaceNode } from './connection'
-import { requestFailureMessage } from './errorMessages'
+import { analysisRequestFailureMessage, requestFailureMessage } from './errorMessages'
 import { FrameControl } from './FrameControl'
 import { fetchNodeTypes, fetchVideoNames, graphErrorCodes, runPipeline } from './pipeline.api'
 import type {
@@ -36,6 +41,9 @@ import {
 } from './pipelineGraph'
 import { createRunScheduler, type RunOutcome } from './runScheduler'
 import { VideoInputNode, type VideoInputNodeData } from './VideoInputNode'
+
+// 解析が走っている間に状態を取り直す間隔（ミリ秒）
+const ANALYSIS_POLL_MS = 500
 
 // ノード種別 → 表示コンポーネント。種別の増減に合わせてここだけを直す
 const nodeTypes = {
@@ -110,6 +118,9 @@ export function PipelineEditor({ initialGraph }: Props) {
   const [frameCounts, setFrameCounts] = useState<Record<string, number>>({})
   const [outcome, setOutcome] = useState<Outcome | null>(null)
   const [nextNodeNumber, setNextNodeNumber] = useState(1)
+  // 選んでいる動画の解析の状態（running は動画に関係なく全体）。未取得は null
+  const [analysis, setAnalysis] = useState<AnalysisStatus | null>(null)
+  const [analysisRequestError, setAnalysisRequestError] = useState<string | null>(null)
 
   const [scheduler] = useState(() =>
     createRunScheduler<RunSpec, RunResponse>({
@@ -166,8 +177,48 @@ export function PipelineEditor({ initialGraph }: Props) {
   )
   const videoNames = useMemo(() => selectedVideos(definitions, graph.nodes), [definitions, graph])
   const hasVideo = Object.keys(videoNames).length > 0
-  // 位置や選択は含めない。実行の結果に影響する指定だけをキーにする
-  const key = JSON.stringify({ frameIndex, graph })
+  const selectedVideo = Object.values(videoNames)[0]
+  // 今の動画の状態だけを使う（取得中に動画を切り替えたときの古い応答を出さない）
+  const currentAnalysis = analysis !== null && analysis.video === selectedVideo ? analysis : null
+  const analysisRunning = currentAnalysis?.running ?? null
+  // 位置や選択は含めない。実行の結果に影響する指定（解析の状態の変化と、今のフレームが処理済みかを含む）だけをキーにする
+  const key = JSON.stringify({
+    frameIndex,
+    graph,
+    analysis: analysisRevision(currentAnalysis),
+    processed: isFrameProcessed(currentAnalysis, selectedVideo, frameIndex),
+  })
+
+  // 動画を選んだら解析の状態を取る。走っている間は一定間隔で取り直す（失敗しても前の状態のまま続ける）
+  const pollRunning = analysisRunning !== null
+  useEffect(() => {
+    if (selectedVideo === undefined) {
+      return
+    }
+    let cancelled = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const load = () => {
+      fetchAnalysisStatus(selectedVideo).then(
+        (loaded) => {
+          if (cancelled) return
+          setAnalysis(loaded)
+          if (loaded.running !== null) timer = setTimeout(load, ANALYSIS_POLL_MS)
+        },
+        (error: unknown) => {
+          logError('analysis.fetchStatus', {
+            status: error instanceof ApiError ? error.status : undefined,
+            err: error,
+          })
+          if (!cancelled && pollRunning) timer = setTimeout(load, ANALYSIS_POLL_MS)
+        },
+      )
+    }
+    load()
+    return () => {
+      cancelled = true
+      if (timer !== undefined) clearTimeout(timer)
+    }
+  }, [selectedVideo, pollRunning])
 
   // 指定が変わったら実行を依頼する。動画が未選択なら実行しない。
   // 同じ指定を続けて依頼しない（描画のたびに graph が作り直されるため、キーで判定する）
@@ -191,8 +242,31 @@ export function PipelineEditor({ initialGraph }: Props) {
   const failureMessage = current && !current.ok ? requestFailureMessage(current.error) : null
   const message = loadError ?? failureMessage
 
-  const selectedVideo = Object.values(videoNames)[0]
   const frameCount = selectedVideo === undefined ? undefined : frameCounts[selectedVideo]
+
+  const handleStartAnalysis = (start: number, end: number) => {
+    if (selectedVideo === undefined) return
+    setAnalysisRequestError(null)
+    startAnalysis({ video: selectedVideo, start, end }).then(setAnalysis, (error: unknown) => {
+      logError('analysis.start', { status: error instanceof ApiError ? error.status : undefined, err: error })
+      setAnalysisRequestError(analysisRequestFailureMessage(error))
+    })
+  }
+
+  const handleCancelAnalysis = (video: string) => {
+    setAnalysisRequestError(null)
+    cancelAnalysis(video)
+      .then((cancelled) =>
+        // 別の動画の解析を止めたときは、今の動画の状態を取り直す
+        cancelled.video === selectedVideo || selectedVideo === undefined
+          ? cancelled
+          : fetchAnalysisStatus(selectedVideo),
+      )
+      .then(setAnalysis, (error: unknown) => {
+        logError('analysis.cancel', { status: error instanceof ApiError ? error.status : undefined, err: error })
+        setAnalysisRequestError(analysisRequestFailureMessage(error))
+      })
+  }
 
   const addNode = (type: string) => {
     const definition = definitions?.find((item) => item.type === type)
@@ -252,6 +326,8 @@ export function PipelineEditor({ initialGraph }: Props) {
       ...nodeView(definition, node.id, graph.edges, results, processing),
       videos,
       frameCountKnown: selectedName !== undefined && frameCounts[selectedName] !== undefined,
+      // 解析が走っている間は（どの動画の解析でも）動画を切り替えられない（FR-005）
+      locked: analysisRunning !== null,
       onParamChange: handleParamChange,
     }
     return { ...node, data }
@@ -276,6 +352,16 @@ export function PipelineEditor({ initialGraph }: Props) {
         </fieldset>
         {frameCount !== undefined && (
           <FrameControl frameCount={frameCount} value={frameIndex} onChange={setFrameIndex} />
+        )}
+        {selectedVideo !== undefined && (
+          <AnalysisPanel
+            video={selectedVideo}
+            frameCount={frameCount}
+            status={currentAnalysis}
+            requestError={analysisRequestError}
+            onStart={handleStartAnalysis}
+            onCancel={handleCancelAnalysis}
+          />
         )}
         {message && (
           <div role="alert" className="pipeline-error">

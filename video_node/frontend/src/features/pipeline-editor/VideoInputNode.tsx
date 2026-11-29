@@ -14,11 +14,13 @@ export type VideoInputNodeData = {
   processing: boolean
   // このページで選択中の動画の総フレーム数をすでに知っているか
   frameCountKnown: boolean
+  // 真なら動画を切り替えられない（解析が走っている間）
+  locked?: boolean
   onParamChange: (nodeId: string, paramId: string, value: ParamValue) => void
 }
 
 export function VideoInputNode({ id, data }: NodeProps<Node<VideoInputNodeData>>) {
-  const { definition, params, videos, state, processing, frameCountKnown, onParamChange } = data
+  const { definition, params, videos, state, processing, frameCountKnown, locked = false, onParamChange } = data
   const videoParam = definition.params.find((param) => param.kind === 'video')
   const selected = videoParam ? params[videoParam.id] : null
   const selectedName = typeof selected === 'string' ? selected : null
@@ -55,6 +57,7 @@ export function VideoInputNode({ id, data }: NodeProps<Node<VideoInputNodeData>>
           className="nodrag"
           data-testid="video-select"
           aria-label="動画"
+          disabled={locked}
           value={selectedName ?? ''}
           onChange={(event) => onParamChange(id, videoParam.id, event.target.value || null)}
         >

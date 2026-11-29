@@ -8,7 +8,7 @@
 前提: Docker（Compose v2）、NVIDIA GPU と NVIDIA Container Toolkit（`docker info` の Runtimes に `nvidia` が出ること）、ホストでテストを流すなら uv と Node.js 22。
 
 ```bash
-docker compose up --build            # http://localhost:5173 を開く
+mkdir -p data/analyses && docker compose up --build   # http://localhost:5173 を開く
 docker compose exec backend nvidia-smi   # コンテナから GPU が見えるかの確認
 
 # テスト用の依存（初回だけ）

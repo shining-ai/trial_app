@@ -16,6 +16,7 @@ PyAV の例外はここで `err` 付きで記録し、`VideoUnreadableError` と
 import threading
 import time
 from collections import OrderedDict
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -102,6 +103,70 @@ def read_video_frame(path: Path, index: int) -> VideoFrame:
         frame_count=len(info.pts_table),
         fps=info.fps,
     )
+
+
+def describe_video_file(path: Path) -> tuple[int, int, int]:
+    """path の動画の (総フレーム数, 大きさ, 更新日時 ns) を返す。走査はキャッシュを使う。"""
+    try:
+        stat = path.stat()
+        key: _CacheKey = (str(path), stat.st_size, stat.st_mtime_ns)
+        with _cache_lock:
+            cached = _cache_get(key)
+        if cached is None:
+            with av.open(str(path)) as container:
+                if not container.streams.video:
+                    raise VideoUnreadableError(f"no video stream: {path.name}")
+                cached = _get_info(key, container, container.streams.video[0])
+    except VideoUnreadableError as e:
+        log_event("videos.describe", err=e, path=str(path))
+        raise
+    except (av.error.FFmpegError, OSError) as e:
+        log_event("videos.describe", err=e, path=str(path))
+        raise VideoUnreadableError(f"cannot read video: {path.name}") from e
+    return len(cached.pts_table), stat.st_size, stat.st_mtime_ns
+
+
+def iter_video_frames(path: Path, start: int, end: int) -> Iterator[tuple[int, VideoFrame]]:
+    """path の動画のフレーム start〜end を、番号どおりに 1 枚ずつ RGB で返す（一括解析用）。
+
+    フレームごとにシークし直すと GOP の分のデコードが重なるため、start に着地した後は
+    続けて順にデコードする。番号が飛んだら（目的のフレームが出なかったら）VideoUnreadableError。
+    範囲外は FrameOutOfRangeError（返し始める前に出る）。
+    """
+    try:
+        stat = path.stat()
+        key: _CacheKey = (str(path), stat.st_size, stat.st_mtime_ns)
+        with av.open(str(path)) as container:
+            if not container.streams.video:
+                raise VideoUnreadableError(f"no video stream: {path.name}")
+            stream = container.streams.video[0]
+            info = _get_info(key, container, stream)
+            pts_for_frame(info.pts_table, start)
+            pts_for_frame(info.pts_table, end)
+            if start > end:
+                return
+            if info.sequential:
+                decoded = _decode_sequential_range(container, stream, start, end)
+            else:
+                decoded = _decode_range(container, stream, info.pts_table, start, end)
+            for index, rgb in decoded:
+                height, width = rgb.shape[:2]
+                yield (
+                    index,
+                    VideoFrame(
+                        rgb=rgb,
+                        width=width,
+                        height=height,
+                        frame_count=len(info.pts_table),
+                        fps=info.fps,
+                    ),
+                )
+    except VideoUnreadableError as e:
+        log_event("videos.iterFrames", err=e, path=str(path), start=start, end=end)
+        raise
+    except (av.error.FFmpegError, OSError) as e:
+        log_event("videos.iterFrames", err=e, path=str(path), start=start, end=end)
+        raise VideoUnreadableError(f"cannot read video: {path.name}") from e
 
 
 def _get_info(key: _CacheKey, container: av.container.InputContainer, stream) -> _VideoInfo:
@@ -220,3 +285,66 @@ def _decode_sequential(
                 )
             return frame.to_ndarray(format="rgb24")
     raise VideoUnreadableError(f"frame {index} could not be decoded")
+
+
+def _decode_range(
+    container: av.container.InputContainer, stream, pts_table: list[int], start: int, end: int
+) -> Iterator[tuple[int, np.ndarray]]:
+    """start に着地してから end まで順にデコードし、(番号, RGB) を返す。
+
+    着地の前に目的より後ろのフレームが出たら（`_decode_at` と同じ B フレームの事情）、
+    シーク先を表の上で手前へ広げてやり直す。先頭まで尽きたら枚数を数える方式に切り替える。
+    着地した後に番号が飛んだら、別のフレームを返さず VideoUnreadableError にする。
+    """
+    index_by_pts = {pts: number for number, pts in enumerate(pts_table)}
+    back = 0
+    while True:
+        container.seek(pts_table[max(0, start - back)], stream=stream, backward=True)
+        expected = start
+        for frame in container.decode(stream):
+            number = index_by_pts.get(frame.pts) if frame.pts is not None else None
+            if number is None or number < expected:
+                continue
+            if number > expected:
+                if expected == start:
+                    break  # 着地の前に目的のフレームを通り過ぎた。シーク先を広げる
+                raise VideoUnreadableError(f"frame {expected} could not be decoded")
+            yield number, frame.to_ndarray(format="rgb24")
+            if number == end:
+                return
+            expected += 1
+        else:
+            if expected == start:
+                raise VideoUnreadableError(f"frame {start} could not be decoded")
+            raise VideoUnreadableError(f"frame {expected} could not be decoded")
+        if start - back <= 0:
+            yield from _decode_sequential_range(
+                container, stream, start, end, expected_pts=pts_table
+            )
+            return
+        back = max(1, back * 2)
+
+
+def _decode_sequential_range(
+    container: av.container.InputContainer,
+    stream,
+    start: int,
+    end: int,
+    expected_pts: list[int] | None = None,
+) -> Iterator[tuple[int, np.ndarray]]:
+    """先頭から枚数を数えてデコードし、start〜end 枚目（0 始まり）を (番号, RGB) で返す。
+
+    expected_pts を渡したときは、数えた枚目の PTS が表の値と一致するかを確かめる。
+    """
+    container.seek(0)
+    for count, frame in enumerate(container.decode(stream)):
+        if count < start:
+            continue
+        if expected_pts is not None and frame.pts != expected_pts[count]:
+            raise VideoUnreadableError(
+                f"frame {count} has pts {frame.pts}, expected {expected_pts[count]}"
+            )
+        yield count, frame.to_ndarray(format="rgb24")
+        if count == end:
+            return
+    raise VideoUnreadableError(f"frames {start}-{end} could not be decoded")

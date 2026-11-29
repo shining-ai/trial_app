@@ -13,6 +13,8 @@ export default defineConfig({
   globalSetup: './e2e/global-setup.ts',
   // 初回の推論などで画面の更新が遅れることがあるため既定の 5 秒より長くする
   expect: { timeout: 15_000 },
+  // 解析は全体で 1 つだけで、e2e-people.mp4 の保存結果をテストどうしで共有するため、順に流す
+  workers: 1,
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   reporter: 'list',
@@ -23,7 +25,7 @@ export default defineConfig({
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
   // 起動済みなら再利用する。未起動なら Docker Compose で backend と frontend を立ち上げる
   webServer: {
-    command: 'docker compose up --build',
+    command: 'mkdir -p data/analyses && docker compose up --build',
     url: baseURL,
     reuseExistingServer: true,
     timeout: 600_000,

@@ -71,7 +71,7 @@ describe('PersonDetectorNode', () => {
     const onParamChange = vi.fn()
     renderNode(PersonDetectorNode, makeData({ onParamChange }))
     const slider = screen.getByTestId('threshold-slider')
-    expect(slider).toHaveAttribute('min', '0')
+    expect(slider).toHaveAttribute('min', '0.05')
     expect(slider).toHaveAttribute('max', '1')
     expect(slider).toHaveAttribute('step', '0.05')
     expect(slider).toHaveValue('0.5')

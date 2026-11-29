@@ -1,6 +1,6 @@
 # プラン 02: 動画の範囲を一括で解析して保存し、解析済みの結果をフレームを動かしながら見る
 
-状態: 承認（2026-11-30 工程 B 2 往復で P0 0 件。P1 23 件反映）
+状態: テスト中（2026-11-30 承認。工程 C で受け入れテストを固定。工程 E 全通過: backend 185 件・frontend 153 件・E2E 11 本、ruff・oxlint・tsc 通過。重み高の B2・E1・E2 は実装を壊して Red を確認）
 元資料: `docs/requirements/batch-analysis.md`（ストーリー 1〜2、FR-001〜010、SC-001〜002）、`docs/requirements/frame-preview.md`（置き換え元）、プラン 01、ADR-0001（Superseded にする）、ADR-0002
 
 ## 1. 概要
@@ -122,7 +122,7 @@ E2E（`e2e/batch-analysis.spec.ts`。各テストは自分で解析してから�
 - E4【受け入れ】Given 未解析、When 範囲 10〜19 で解析、Then フレーム 15 は検出数 0・枠 0 個、フレーム 5 は「解析範囲外」 ／ シナリオ 1-4（通常）
 
 各ケースに対応するシナリオ番号と重みを添え、受け入れテスト（工程 C で固定する分）には【受け入れ】の印を付ける。
-受け入れテストの固定: （工程 C が `<hash>（<ファイル>）` を書く）
+受け入れテストの固定: 60b60c7（`e2e/batch-analysis.spec.ts`・`backend/tests/unit/features/analysis/test_runner.py`。40686f6 は git add の失敗で移動だけが入ったコミット）
 
 成功基準の確かめ方（テストは足さず、工程 G の `/verify-run` で計測して完成報告に数値を載せる）:
 - SC-002: 1280x720・300 フレームの mp4 を一時的に `data/videos/verify-sc-300.mp4`（`e2e-` 以外の名前。計測後に動画と結果のファイルを消す）として作り、範囲 0〜299 を解析する。`analysis.run.end` のログの `ms` と `frameCount` から毎秒のフレーム数を出し、30 秒以内（毎秒 10 フレーム以上）を確かめる。モデルの読み込みは先に済ませる
@@ -172,6 +172,17 @@ E2E（`e2e/batch-analysis.spec.ts`。各テストは自分で解析してから�
 - [B] 予期しない例外は失敗の code `analysis_failed`（画面は「予期しないエラー」）にまとめ、保存の失敗も同じに扱う ／ `save_failed` などの code を分ける ／ 利用者がとる行動（ログを見て解析し直す）は同じで、詳細は `err` 付きのログにある ／ code を足す ／ 高
 - [B] 壊れた保存ファイルは「無いもの」（未解析）として扱い、`err` 付きで 1 回だけ記録する ／ `analysis_corrupt` の code で画面に出す ／ 解析し直せば上書きで直り、作るのはこのアプリ自身なので壊れるのは手で書き換えたときか形式の版を上げたときだけ。ノードに出す状態を増やさない ／ code を足して画面に出す ／ 低
 - [B] 一時ファイルの後始末はしない（`.json` で終わらない隠しファイルとして残る） ／ 起動時に消す ／ 書き込み中にプロセスが止まったときだけ残り、読み込みの対象にならない。1 人用で手で消せる ／ 起動時の掃除を足す ／ 高
+- [C] 受け入れテストが import で落ちず振る舞いで Red になるよう、`analysis_store.py`・`runner.py`・`service.py` を NotImplementedError の仮置きで足し、`detections.py` の移動（実装順 1 の一部）を固定のコミットに含めた ／ 固定の後に作る ／ testing.md「import エラーは Red ではない」 ／ — ／ 高
+- [C] 中断を「止める合図（`runner.request_stop`）」と「止まるまで待つ（`service.cancel` が `runner.wait_idle` を使う）」の 2 つに分けた。B1 は合図を出してから止まっていたフレームの列を進め、時間に頼らず順序を決める ／ cancel 1 つで合図と待ちを行う ／ テストで合図の前にフレームが進むと、解析が完了して保存されてしまう競合を避ける ／ runner の API を 1 つにまとめる ／ 高
+- [C] 画面の testid を決めた: `analysis-start`・`analysis-end`・`analysis-run`・`analysis-progress`・`analysis-cancel`・`analysis-saved`・`analysis-failure`。E2E の画面操作の共通部分は `e2e/pipeline-page.ts` に置き、`frame-preview.spec.ts` も工程 D でこれを使う形に直す ／ spec ごとに書く ／ 同じ操作を 2 つの spec に重複させない ／ 各 spec に戻す ／ 高
+- [D] runner は `main.py` で作らず、`analysis/dependencies.py` の `get_runner` が最初に使われたときに作って `app.state` に載せる ／ プラン §3 のとおり `create_app` で `create_runner()` を呼ぶ ／ `create_runner` は `VIDEO_NODE_DATA_DIR` を読むため、設定なしで `create_app()` を呼ぶ既存の単体テスト（`test_main.py` など）が落ちる。`main.py` はルーターの登録だけになり architecture.md にも沿う ／ `create_app` で作る形に戻し、テストで環境変数を入れる ／ 高
+- [D] 開けない動画の `GET /api/analysis` は 400 にせず、保存済みの結果なし（`saved: null`）として 200 を返す（名前の照合は済ませる） ／ 400 `video_unreadable` ／ 開けない動画を選んだ画面でも、全体の `running` を受け取って動画の切り替えを止められる（FR-005） ／ service の `get_status` の except を外す ／ 高
+- [D] B12 は「12 フレームの動画で範囲 3〜8」にした ／ プランの「30 フレームで 10〜19」 ／ 既存の結合テストの動画は輝度を番号 × 20 で塗るため、見分けられるのは 12 フレームまで。B フレームのある GOP の途中から始める点は同じ ／ 輝度の刻みを変えた別の作り方にする ／ 高
+- [D] 固定した受け入れテストの `test_runner.py` の 1 本の関数名を短くし、docstring の 1 行を折り返した（ruff の E501。期待値・手順・assert は変えていない） ／ 名前を変えない（リント違反のまま） ／ 仕組みの修正に当たる（phase-implement.md） ／ — ／ 高
+- [D] pipeline の API テストの「GPU が使えないと検出ノードが gpu_unavailable」は、run の時点では推論しなくなったため「未解析なら not_analyzed」に置き換えた。GPU が使えないことは解析の失敗（B11 の経路と同じ `Failed`）として扱われる ／ テストを消す ／ 同じ場所（API の応答の検出ノード）で、新しい error の code の受け渡しを確かめる ／ — ／ 高
+- [E] E2E の 1 回目は 3 本が落ちた。原因は Playwright の `reuseExistingServer` が `data/analyses` のマウントの無い古いコンテナを再利用し、結果がコンテナの中に書かれてテストの片付けが効かなかったこと。`docker compose up -d --build --force-recreate` で作り直して全通過。テスト・実装は直していない ／ — ／ compose.yaml を変えた後は、起動中のコンテナを作り直す必要がある（完成報告に書く） ／ — ／ 高
+- [D] 画面の testid を足した: `analysis-other-progress`（別の動画の解析中）・`analysis-range-error`（範囲の欄のエラー）・`analysis-request-error`（解析を始められない・中断できない） ／ — ／ 表示の分岐をテストで指せるようにする ／ — ／ 高
+- [D] 解析の開始・中断の要求が 400 / 409 のときは、code の文言（「別の解析が実行中です」など）をパネルに出す ／ 「リクエストが不正です」に揃える ／ 別のタブ・画面で解析が始まった直後に押すと 409 は通常の操作でも起きる ／ `requestFailureMessage` に揃える ／ 高
 - [A] 中断の API は、スレッドが止まるまで最大 10 秒待ってから応答する ／ すぐ応答し、状態を「中断中」にする ／ 止まるのはフレーム 1 枚分（約 0.1 秒）で、「中断中」の状態を画面に足さずに済む ／ 待たずに返し、状態に cancelling を足す ／ 高
 
 ## レビューで確定した判断

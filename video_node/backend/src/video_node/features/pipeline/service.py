@@ -1,15 +1,15 @@
 """パイプラインの実行。runId を作り、検証 → 実行 → プレビュー化して応答の形にする。
 
-フレームの読み込みと検出は引数（controller が依存として注入）で受け取る。
+フレームの読み込みと解析済みの検出の引き出しは引数（controller が依存として注入）で受け取る。
 予期しない例外は `err` 付きで記録して再送出する（500 になる。logging.md ルール 3）。
 """
 
 import time
 import uuid
 
+from video_node.features.analysis.dependencies import LookupDetections
 from video_node.features.analysis.detections import Detection
 from video_node.features.pipeline.execution import (
-    Detect,
     FrameData,
     NodeResult,
     ReadFrame,
@@ -53,7 +53,9 @@ def read_frame_data(name: str, index: int) -> FrameData:
     )
 
 
-def run_pipeline(request: RunRequest, read_frame: ReadFrame, detect: Detect) -> RunResponse:
+def run_pipeline(
+    request: RunRequest, read_frame: ReadFrame, lookup: LookupDetections
+) -> RunResponse:
     """グラフを 1 フレーム分実行して応答を作る。不正なグラフは InvalidGraphError。"""
     run_id = uuid.uuid4().hex
     token = set_log_context(run_id=run_id, frame_index=request.frame_index)
@@ -68,7 +70,7 @@ def run_pipeline(request: RunRequest, read_frame: ReadFrame, detect: Detect) -> 
         if errors:
             log_event("pipeline.run.invalid", codes=[error.code for error in errors])
             raise InvalidGraphError(errors)
-        results = execute_graph(request.graph, request.frame_index, read_frame, detect)
+        results = execute_graph(request.graph, request.frame_index, read_frame, lookup)
         response = RunResponse(
             run_id=run_id,
             nodes={node_id: _to_node_result(result) for node_id, result in results.items()},

@@ -21,7 +21,7 @@
 - `frontend/src/` — フロントエンド。`features/<機能名>/` に 1 機能 1 フォルダ、`lib/` に機能横断の基盤
 - `frontend/tests/unit/` — フロントエンドの単体テスト。`src/` のパスを再現する
 - `e2e/` — E2E テスト（シナリオ単位）。設定はルートの `playwright.config.ts`
-- `data/` — 入力動画（`videos/`）とグラフ JSON（`graphs/`）。Git 管理外。`videos/` はコンテナの `/data/videos` に読み取り専用でマウントする。`e2e-` で始まる動画名は E2E 用に予約
+- `data/` — 入力動画（`videos/`）、解析の結果（`analyses/`）、グラフ JSON（`graphs/`）。Git 管理外。`videos/` はコンテナの `/data/videos` に読み取り専用で、`analyses/` は読み書きできる形でマウントする。`analyses/` のファイルは手で消してよい（動画を消したら結果も消す）。`e2e-` で始まる動画名は E2E 用に予約
 - `docs/requirements/` — 要件定義。`product.md` がプロダクトの輪郭、機能ごとに 1 ファイル
 - `docs/adr/` — 設計判断の記録（ADR）。覆った決定も消さず Superseded にする
 - `docs/pr/` — PR 本文の下書き（`/2-build` が書き、`/3-ship` が投稿する）
@@ -36,7 +36,7 @@
 ## 主要コマンド
 
 ここに書いたコマンドが `.claude/rules/testing.md` の表の正本になる。
-- 起動: `docker compose up --build`（UI は http://localhost:5173、API は http://localhost:8000）
+- 起動: `mkdir -p data/analyses && docker compose up --build`（UI は http://localhost:5173、API は http://localhost:8000。`data/analyses` を先に作るのは、Docker に root の持ち物で作らせないため）
 - 単体（backend）: `cd backend && uv run pytest`
 - 単体（frontend）: `cd frontend && npm test`
 - E2E: `npx playwright test`（ルートで実行。未起動なら Docker Compose を立ち上げる）

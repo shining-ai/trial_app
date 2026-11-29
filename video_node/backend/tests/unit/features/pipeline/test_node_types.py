@@ -28,7 +28,7 @@ def test_定義はGET_api_node_typesの応答と同じcamelCaseの形に変換�
                 {
                     "id": "threshold",
                     "kind": "number",
-                    "min": 0.0,
+                    "min": 0.05,
                     "max": 1.0,
                     "step": 0.05,
                     "default": 0.5,

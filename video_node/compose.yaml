@@ -10,6 +10,8 @@ services:
       - ./backend/src:/app/src
       # 入力動画は読み取り専用（Git 管理外）
       - ./data/videos:/data/videos:ro
+      # 解析の結果（読み書き可。手で消してよい）。起動前に `mkdir -p data/analyses` でホストの利用者の持ち物として作る
+      - ./data/analyses:/data/analyses
       # 人物検出モデルの重み。初回の読み込みで取得され、コンテナを消しても残る
       - models:/models
     environment:

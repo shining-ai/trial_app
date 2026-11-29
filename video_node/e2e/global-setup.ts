@@ -1,6 +1,8 @@
 // E2E の事前準備: (1) E2E 用の動画を作る (2) バックエンドの起動を待つ (3) 検出モデルを暖機する。
 // webServer は globalSetup より先に起動し終わっている。暖機の失敗は例外で止める（スキップしない）。
+// 暖機は e2e-people.mp4 の範囲 0〜0 を解析して終わるまで待ち、保存された結果は消す（他のテストに残さない）
 import { execFileSync } from 'node:child_process'
+import { mkdir, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { FullConfig } from '@playwright/test'
@@ -10,8 +12,13 @@ const HEALTH_TIMEOUT_MS = 120_000
 const WARMUP_TIMEOUT_MS = 300_000
 const UNUSABLE_CODES = ['gpu_unavailable', 'model_unavailable']
 
-type RunResponse = {
-  nodes: Record<string, { status: string; error?: { code: string } }>
+const WARMUP_VIDEO = 'e2e-people.mp4'
+const POLL_INTERVAL_MS = 500
+
+type AnalysisStatus = {
+  saved: { start: number; end: number } | null
+  running: { video: string } | null
+  failure: { frameIndex: number; code: string } | null
 }
 
 async function waitForHealth(baseURL: string): Promise<void> {
@@ -30,37 +37,38 @@ async function waitForHealth(baseURL: string): Promise<void> {
   throw new Error(`backend did not become healthy: ${lastError}`)
 }
 
-async function warmUpDetector(baseURL: string): Promise<void> {
-  const response = await fetch(`${baseURL}/api/pipeline/run`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      frameIndex: 0,
-      graph: {
-        nodes: [
-          { id: 'warmup-video', type: 'video_input', params: { video: 'e2e-people.mp4' } },
-          { id: 'warmup-detector', type: 'person_detector', params: { threshold: 0.5 } },
-        ],
-        edges: [
-          { source: 'warmup-video', sourcePort: 'image', target: 'warmup-detector', targetPort: 'image' },
-        ],
-      },
-    }),
-    signal: AbortSignal.timeout(WARMUP_TIMEOUT_MS),
-  })
+async function readStatus(response: Response): Promise<AnalysisStatus> {
   if (!response.ok) {
-    throw new Error(`warm-up request failed: status ${response.status}`)
+    throw new Error(`analysis request failed: status ${response.status} ${await response.text()}`)
   }
-  const body = (await response.json()) as RunResponse
-  for (const state of Object.values(body.nodes)) {
-    const code = state.error?.code
-    if (code && UNUSABLE_CODES.includes(code)) {
-      throw new Error(`detector is unusable for E2E: ${code}`)
+  return (await response.json()) as AnalysisStatus
+}
+
+// 範囲 0〜0 を解析し、終わるまで待つ（初回はモデルの読み込みとダウンロードを含む）
+async function warmUpDetector(baseURL: string): Promise<void> {
+  let status = await readStatus(
+    await fetch(`${baseURL}/api/analysis/start`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ video: WARMUP_VIDEO, start: 0, end: 0 }),
+    }),
+  )
+  const deadline = Date.now() + WARMUP_TIMEOUT_MS
+  while (status.running !== null) {
+    if (Date.now() > deadline) {
+      throw new Error('warm-up analysis did not finish in time')
     }
+    await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS))
+    status = await readStatus(
+      await fetch(`${baseURL}/api/analysis?video=${encodeURIComponent(WARMUP_VIDEO)}`),
+    )
   }
-  const detector = body.nodes['warmup-detector']
-  if (detector?.status !== 'ok') {
-    throw new Error(`warm-up did not succeed: ${JSON.stringify(body.nodes)}`)
+  const code = status.failure?.code
+  if (code && UNUSABLE_CODES.includes(code)) {
+    throw new Error(`detector is unusable for E2E: ${code}`)
+  }
+  if (status.saved === null) {
+    throw new Error(`warm-up did not succeed: ${JSON.stringify(status)}`)
   }
 }
 
@@ -71,6 +79,9 @@ export default async function globalSetup(config: FullConfig): Promise<void> {
   })
   const baseURL = config.projects[0].use.baseURL
   if (!baseURL) throw new Error('baseURL is not configured')
+  // 解析の結果の置き場所を先に作る（コンテナに root の持ち物で作らせない）
+  await mkdir(path.join(rootDir, 'data', 'analyses'), { recursive: true })
   await waitForHealth(baseURL)
   await warmUpDetector(baseURL)
+  await rm(path.join(rootDir, 'data', 'analyses', `${WARMUP_VIDEO}.json`), { force: true })
 }

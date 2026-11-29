@@ -9,6 +9,7 @@ import type {
   RunResponse,
 } from '../../../../src/features/pipeline-editor/pipeline.types'
 import * as api from '../../../../src/features/pipeline-editor/pipeline.api'
+import * as analysisApi from '../../../../src/features/pipeline-editor/analysis.api'
 import { personDetectorDefinition, videoInputDefinition } from '../../../helpers/definitions'
 
 // 差し替えるのは通信の 3 関数だけ。graphErrorCodes などの純粋な部分は本物を使う
@@ -19,6 +20,14 @@ vi.mock('../../../../src/features/pipeline-editor/pipeline.api', async (importOr
   runPipeline: vi.fn(),
 }))
 
+// 解析の状態の取得も通信なので差し替える（既定は「何も無い」状態）
+vi.mock('../../../../src/features/pipeline-editor/analysis.api', () => ({
+  fetchAnalysisStatus: vi.fn(),
+  startAnalysis: vi.fn(),
+  cancelAnalysis: vi.fn(),
+}))
+
+const fetchAnalysisStatus = vi.mocked(analysisApi.fetchAnalysisStatus)
 const fetchNodeTypes = vi.mocked(api.fetchNodeTypes)
 const fetchVideoNames = vi.mocked(api.fetchVideoNames)
 const runPipeline = vi.mocked(api.runPipeline)
@@ -97,6 +106,9 @@ afterAll(() => {
 beforeEach(() => {
   fetchNodeTypes.mockResolvedValue([videoInputDefinition, personDetectorDefinition])
   fetchVideoNames.mockResolvedValue(['a.mp4', 'b.mp4'])
+  fetchAnalysisStatus.mockImplementation((video) =>
+    Promise.resolve({ video, saved: null, running: null, failure: null }),
+  )
   vi.spyOn(console, 'error').mockImplementation(() => {})
 })
 
@@ -471,3 +483,24 @@ describe('PipelineEditor グラフの変化で再実行する', () => {
     expect(statusOf('video_input')).toBe('処理中')
   })
 })
+
+// プラン 02 の 5 章 F4（FR-005・FR-009）
+describe('PipelineEditor 解析の状態', () => {
+  it('動画を選んだときに解析が走っていれば、進捗を出し、動画の選択を無効にする', async () => {
+    runPipeline.mockReturnValue(new Promise(() => {}))
+    fetchAnalysisStatus.mockResolvedValue({
+      video: 'a.mp4',
+      saved: null,
+      running: { video: 'a.mp4', start: 0, end: 29, processed: 12, total: 30 },
+      failure: null,
+    })
+    renderEditor()
+
+    await selectVideo('a.mp4')
+
+    expect(fetchAnalysisStatus).toHaveBeenCalledWith('a.mp4')
+    expect((await screen.findByTestId('analysis-progress')).textContent).toBe('12 / 30 フレーム（40%）')
+    expect(screen.getByTestId('video-select')).toBeDisabled()
+  })
+})
+
