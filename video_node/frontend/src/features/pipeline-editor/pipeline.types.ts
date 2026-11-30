@@ -92,10 +92,22 @@ export type PersonDetectorOutput = {
   detections: Detection[]
 }
 
+// box と confidence は追跡に対応づいた検出の値（box は元動画の座標）。trackId は 1 以上
+export type Track = {
+  box: [number, number, number, number]
+  trackId: number
+  confidence: number
+}
+
+// tracks は trackId の昇順
+export type TrackerOutput = {
+  tracks: Track[]
+}
+
 export type NodeRunState = {
   status: NodeStatus
   error?: { code: NodeErrorCode }
-  output?: VideoInputOutput | PersonDetectorOutput
+  output?: VideoInputOutput | PersonDetectorOutput | TrackerOutput
 }
 
 export type RunResponse = {

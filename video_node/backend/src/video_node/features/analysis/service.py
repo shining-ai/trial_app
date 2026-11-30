@@ -1,19 +1,22 @@
-"""解析の公開関数（状態の取得・開始・中断・フレームの検出の引き出し）。
+"""解析の公開関数（状態の取得・開始・中断・フレームの検出の引き出し・追跡に使う列の引き出し）。
 
-runner（とその store）は引数で受け取る。4 つとも動画の説明（一覧との完全一致の照合を含む）を取り、
+runner（とその store）は引数で受け取る。どれも動画の説明（一覧との完全一致の照合を含む）を取り、
 照合済みの名前と署名だけを store に渡す（パストラバーサルを防ぐ）。例外は cancel の止める合図で、
 走っている解析の名前との完全一致でしか効かないため、照合の前に出す。
-pipeline はこのうち `lookup` だけを使う（`dependencies.get_lookup` 経由）。
+pipeline は `lookup` を（`dependencies.get_lookup` 経由）、tracking は `lookup_sequence` を
+（`dependencies.get_lookup_sequence` 経由）使う。
 """
 
 from dataclasses import dataclass
 
-from video_node.features.analysis.analysis_store import SavedAnalysis
+from video_node.features.analysis.analysis_store import SavedAnalysis, StoreKey
 from video_node.features.analysis.detections import Detection
 from video_node.features.analysis.frame_lookup import (
     SavedFrames,
+    SavedSequence,
     Signature,
     resolve_frame,
+    resolve_sequence,
     signature_matches,
 )
 from video_node.features.analysis.runner import AnalysisRunner, FailureInfo, RunningInfo
@@ -107,6 +110,24 @@ def lookup(runner: AnalysisRunner, video: str, frame_index: int) -> list[Detecti
     return resolve_frame(saved_frames, running, frame_index)
 
 
+def lookup_sequence(runner: AnalysisRunner, video: str, frame_index: int) -> SavedSequence | str:
+    """追跡に使う保存済みの列（保存ファイルの識別つき）か、追跡できない理由の code を返す。"""
+    description = runner.describe_video(video)
+    # 走っている解析を先に読む（`lookup` と同じ理由）。逆の順だと、解析が完了する瞬間に
+    # 古い保存済みの列を読んだ後で走っている状態が消え、「解析中」の代わりに古い列で追跡してしまう
+    running = runner.running_frames(description.name)
+    loaded = _current_saved_with_key(runner, description)
+    if loaded is None:
+        return resolve_sequence(None, running, frame_index)
+    saved, key = loaded
+    resolved = resolve_sequence(
+        SavedFrames(start=saved.start, end=saved.end, frames=saved.frames), running, frame_index
+    )
+    if isinstance(resolved, str):
+        return resolved
+    return SavedSequence(key=key, saved=resolved)
+
+
 def _status(runner: AnalysisRunner, description: VideoDescription) -> AnalysisStatus:
     running = runner.running_info()
     saved = _current_saved(runner, description)
@@ -126,10 +147,19 @@ def _status_without_saved(runner: AnalysisRunner, video: str) -> AnalysisStatus:
 
 def _current_saved(runner: AnalysisRunner, description: VideoDescription) -> SavedAnalysis | None:
     """保存済みの結果のうち、署名が今の動画と一致するものだけを返す（FR-008）。"""
-    saved = runner.store.load(description.name)
-    if saved is None:
+    loaded = _current_saved_with_key(runner, description)
+    return loaded[0] if loaded is not None else None
+
+
+def _current_saved_with_key(
+    runner: AnalysisRunner, description: VideoDescription
+) -> tuple[SavedAnalysis, StoreKey] | None:
+    """署名が今の動画と一致する保存済みの結果と、その保存ファイルの識別を返す（FR-008）。"""
+    loaded = runner.store.load_with_key(description.name)
+    if loaded is None:
         return None
+    saved, key = loaded
     current = Signature(size=description.size, mtime_ns=description.mtime_ns)
     if not signature_matches(Signature(size=saved.size, mtime_ns=saved.mtime_ns), current):
         return None
-    return saved
+    return saved, key

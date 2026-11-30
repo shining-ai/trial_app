@@ -65,12 +65,15 @@ class NodeType(_DefinitionModel):
 
 # 画像のデータ種別。動画入力の出力と人物検出の入力をつなぐ
 _IMAGE_DATA_TYPE = "image"
+# 検出結果のデータ種別。人物検出の出力と追跡の入力をつなぐ
+_DETECTIONS_DATA_TYPE = "detections"
 
 # execution が種別ごとの振る舞いを選ぶために参照するポート・パラメータの ID
 IMAGE_PORT_ID = "image"
 DETECTIONS_PORT_ID = "detections"
 VIDEO_PARAM_ID = "video"
 THRESHOLD_PARAM_ID = "threshold"
+TRACKS_PORT_ID = "tracks"
 
 VIDEO_INPUT = NodeType(
     type="video_input",
@@ -86,7 +89,7 @@ PERSON_DETECTOR = NodeType(
     label="人物検出",
     max_instances=None,
     inputs=(InputPort(id=IMAGE_PORT_ID, data_type=_IMAGE_DATA_TYPE, max_connections=1),),
-    outputs=(OutputPort(id=DETECTIONS_PORT_ID, data_type="detections"),),
+    outputs=(OutputPort(id=DETECTIONS_PORT_ID, data_type=_DETECTIONS_DATA_TYPE),),
     params=(
         NumberParam(
             id=THRESHOLD_PARAM_ID, min=MIN_SAVED_CONFIDENCE, max=1.0, step=0.05, default=0.5
@@ -94,8 +97,18 @@ PERSON_DETECTOR = NodeType(
     ),
 )
 
+TRACKER = NodeType(
+    type="tracker",
+    label="追跡",
+    max_instances=None,
+    inputs=(InputPort(id=DETECTIONS_PORT_ID, data_type=_DETECTIONS_DATA_TYPE, max_connections=1),),
+    outputs=(OutputPort(id=TRACKS_PORT_ID, data_type="tracks"),),
+    # パラメータは持たない。ByteTrack の既定値で動かす（プラン 03）
+    params=(),
+)
+
 # 画面のパレットに並ぶ順
-NODE_TYPES: tuple[NodeType, ...] = (VIDEO_INPUT, PERSON_DETECTOR)
+NODE_TYPES: tuple[NodeType, ...] = (VIDEO_INPUT, PERSON_DETECTOR, TRACKER)
 
 _NODE_TYPES_BY_NAME: dict[str, NodeType] = {node_type.type: node_type for node_type in NODE_TYPES}
 

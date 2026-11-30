@@ -1,6 +1,6 @@
 # ADR-0003: 推論はバックグラウンドの解析ジョブに閉じ、表示はリクエストごとに保存済みの結果から作る
 
-- 状態: Accepted
+- 状態: Accepted（追跡ノードの扱いを [ADR-0004](0004-tracking-on-saved-detections.md) で補足）
 - 日付: 2026-11-30
 - 関連: プラン 02、要件 `batch-analysis.md` FR-001〜010、ADR-0001（これで置き換える）、ADR-0002
 

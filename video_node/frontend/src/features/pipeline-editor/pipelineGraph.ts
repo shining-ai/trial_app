@@ -8,6 +8,7 @@ import type {
   NodeTypeDefinition,
   ParamValue,
   PersonDetectorOutput,
+  TrackerOutput,
   VideoInputOutput,
 } from './pipeline.types'
 import type { Size } from './scaleBox'
@@ -27,6 +28,10 @@ export function isVideoOutput(output: NodeRunState['output']): output is VideoIn
 
 export function isDetectorOutput(output: NodeRunState['output']): output is PersonDetectorOutput {
   return output !== undefined && 'detections' in output
+}
+
+export function isTrackerOutput(output: NodeRunState['output']): output is TrackerOutput {
+  return output !== undefined && 'tracks' in output
 }
 
 function videoParamId(definition: NodeTypeDefinition | undefined): string | undefined {
@@ -124,7 +129,7 @@ export function nodeView(
   const incoming = edges.filter((edge) => edge.target === nodeId)
   const state = results[nodeId]
   const notRun = !processing && state === undefined
-  const upstream = incoming.map((edge) => results[edge.source]?.output).find(isVideoOutput)
+  const upstream = upstreamVideoOutput(nodeId, edges, results)
   return {
     state,
     processing,
@@ -132,4 +137,26 @@ export function nodeView(
       notRun && definition.inputs.some((input) => !incoming.some((edge) => edge.targetPort === input.id)),
     preview: upstream ? { image: upstream.image, source: upstream.source } : null,
   }
+}
+
+// 上流をたどって最初に見つかった動画入力の出力（追跡ノードの上流は人物検出なので、2 段以上さかのぼる）
+function upstreamVideoOutput(
+  nodeId: string,
+  edges: GraphEdge[],
+  results: Record<string, NodeRunState>,
+): VideoInputOutput | undefined {
+  const visited = new Set([nodeId])
+  let frontier = [nodeId]
+  while (frontier.length > 0) {
+    const next: string[] = []
+    for (const edge of edges) {
+      if (!frontier.includes(edge.target) || visited.has(edge.source)) continue
+      const output = results[edge.source]?.output
+      if (isVideoOutput(output)) return output
+      visited.add(edge.source)
+      next.push(edge.source)
+    }
+    frontier = next
+  }
+  return undefined
 }

@@ -161,6 +161,20 @@ class PersonDetectorOutput(_CamelModel):
     detections: list[DetectionItem]
 
 
+class TrackItem(_CamelModel):
+    """追跡中の人物 1 人。box と confidence は対応づいた検出の値（box は元動画の座標）。"""
+
+    box: tuple[float, float, float, float]
+    track_id: int
+    confidence: float
+
+
+class TrackerOutput(_CamelModel):
+    """追跡ノードの出力。tracks は追跡 ID の昇順。"""
+
+    tracks: list[TrackItem]
+
+
 class NodeStatus(StrEnum):
     """ノードの実行状態。execution が決め、応答にそのまま載る。"""
 
@@ -175,7 +189,7 @@ class NodeRunResult(_CamelModel):
 
     status: NodeStatus
     error: NodeError | None = None
-    output: VideoInputOutput | PersonDetectorOutput | None = None
+    output: VideoInputOutput | PersonDetectorOutput | TrackerOutput | None = None
 
 
 class RunResponse(_CamelModel):

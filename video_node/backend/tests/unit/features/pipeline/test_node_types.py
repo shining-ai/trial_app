@@ -1,6 +1,7 @@
 """ノード種別の定義（features/pipeline/node_types.py）の単体テスト。
 
-期待値はプラン 01 の 3 章の値を直接書く（実装の定数を import して比べない）。
+期待値はプラン 01 の 3 章とプラン 03 の 3 章（追跡）の値を直接書く
+（実装の定数を import して比べない）。
 """
 
 from video_node.features.pipeline.node_types import NODE_TYPES, find_node_type
@@ -35,6 +36,14 @@ def test_定義はGET_api_node_typesの応答と同じcamelCaseの形に変換�
                 }
             ],
         },
+        {
+            "type": "tracker",
+            "label": "追跡",
+            "maxInstances": None,
+            "inputs": [{"id": "detections", "dataType": "detections", "maxConnections": 1}],
+            "outputs": [{"id": "tracks", "dataType": "tracks"}],
+            "params": [],
+        },
     ]
 
 
@@ -46,5 +55,5 @@ def test_種別名から定義を引ける() -> None:
 
 
 def test_未知の種別名ではNoneを返す() -> None:
-    assert find_node_type("tracker") is None
+    assert find_node_type("renderer") is None
     assert find_node_type("") is None

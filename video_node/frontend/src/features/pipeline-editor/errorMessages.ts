@@ -21,6 +21,7 @@ const ERROR_CODE_MESSAGES: Record<string, string> = {
   inference_failed: '検出に失敗しました',
   not_analyzed: '未解析',
   out_of_analyzed_range: '解析範囲外',
+  analysis_in_progress: '解析中',
   analysis_failed: '予期しないエラー',
   save_failed: '解析の結果を保存できませんでした',
 }

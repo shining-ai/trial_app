@@ -2,7 +2,10 @@
 import { expect, type Locator, type Page } from '@playwright/test'
 
 // ノードはパレットのクリックで置く
-export async function placeNode(page: Page, type: 'video_input' | 'person_detector'): Promise<void> {
+export async function placeNode(
+  page: Page,
+  type: 'video_input' | 'person_detector' | 'tracker',
+): Promise<void> {
   const button = page.getByTestId(`palette-${type}`)
   await expect(button).toBeEnabled()
   await button.click()
@@ -27,6 +30,21 @@ export async function setUpPipeline(page: Page, video: string): Promise<void> {
   await drag(page, page.getByTestId('port-out-image'), page.getByTestId('port-in-image'))
   await expect(page.getByTestId('edge')).toHaveCount(1)
   await page.getByTestId('video-select').selectOption(video)
+}
+
+// 動画入力 → 人物検出 → 追跡を置いて接続し、動画を選ぶ
+export async function setUpTrackingPipeline(page: Page, video: string): Promise<void> {
+  await setUpPipeline(page, video)
+  await placeNode(page, 'tracker')
+  await drag(page, page.getByTestId('port-out-detections'), page.getByTestId('port-in-detections'))
+  await expect(page.getByTestId('edge')).toHaveCount(2)
+}
+
+export async function trackCount(page: Page): Promise<number> {
+  const text = await page.getByTestId('track-count').innerText()
+  const match = /^追跡数 (\d+)$/.exec(text.trim())
+  if (!match) throw new Error(`unexpected track count text: ${text}`)
+  return Number(match[1])
 }
 
 export async function detectionCount(page: Page): Promise<number> {

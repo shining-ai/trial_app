@@ -6,6 +6,7 @@ requires-python = ">=3.12"
 dependencies = [
     "av>=19.0.2",
     "fastapi>=0.165.0",
+    "lap>=0.5.12",
     "pillow>=13.0.0",
     "ultralytics>=8.4.220",
     "uvicorn[standard]>=0.54.0",
