@@ -1,7 +1,8 @@
 """グラフの実行（features/pipeline/execution.py）の単体テスト。
 
-`read_frame` と `lookup`（解析済みの検出の引き出し）は、呼ばれた回数と引数を記録する小さな偽の関数で
-差し替える。期待値はプラン 01 の 3 章（状態）とプラン 02 の 3 章 execution・5 章 B6 の項目。
+`read_frame`・`lookup`（解析済みの検出の引き出し）・`track_frame`（追跡の結果の引き出し）は、
+呼ばれた回数と引数を記録する小さな偽の関数で差し替える。期待値はプラン 01 の 3 章（状態）、
+プラン 02 の 3 章 execution・5 章 B6、プラン 03 の 5 章 B5 の項目。
 """
 
 from typing import Any
@@ -10,8 +11,9 @@ import numpy as np
 import pytest
 
 from video_node.features.analysis.detections import Detection
-from video_node.features.pipeline.execution import FrameData, execute_graph
+from video_node.features.pipeline.execution import FrameData, TrackedFrame, execute_graph
 from video_node.features.pipeline.request_models import Graph, NodeStatus
+from video_node.features.tracking.tracks import Track
 from video_node.features.videos.video_files import VideoNotFoundError
 from video_node.features.videos.video_reader import VideoUnreadableError
 
@@ -46,6 +48,33 @@ class FakeLookup:
         if self.error is not None:
             raise self.error
         return self.found if isinstance(self.found, str) else list(self.found)
+
+
+class FakeTrackFrame:
+    """呼び出しを記録し、決まった追跡の結果か code を返す。"""
+
+    def __init__(self, found: list[Track] | str | None = None) -> None:
+        self.found = found if found is not None else []
+        self.calls: list[tuple[str, int, float]] = []
+
+    def __call__(self, video: str, frame_index: int, threshold: float) -> list[Track] | str:
+        self.calls.append((video, frame_index, threshold))
+        return self.found
+
+
+def _not_tracked(video: str, frame_index: int, threshold: float) -> list[Track] | str:
+    raise AssertionError("track_frame must not be called in a graph without a tracker")
+
+
+def _execute(
+    graph: Graph,
+    frame_index: int,
+    read_frame: Any,
+    lookup: Any,
+    track_frame: Any = _not_tracked,
+) -> dict[str, Any]:
+    """追跡ノードの無いテストでは、追跡の引き出しが呼ばれないことも確かめる。"""
+    return execute_graph(graph, frame_index, read_frame, lookup, track_frame)
 
 
 def _frame() -> FrameData:
@@ -90,7 +119,7 @@ def test_2ノードを接続すると両方okで動画は読んだフレーム_�
     read_frame = FakeReadFrame()
     lookup = FakeLookup(_candidates())
 
-    results = execute_graph(
+    results = _execute(
         _graph([_video(), _detector(threshold=0.5)], [_edge()]), 5, read_frame, lookup
     )
 
@@ -105,7 +134,7 @@ def test_2ノードを接続すると両方okで動画は読んだフレーム_�
 def test_ノードの並び順が下流から書かれていてもトポロジカル順に実行する() -> None:
     lookup = FakeLookup(_candidates())
 
-    results = execute_graph(_graph([_detector(), _video()], [_edge()]), 0, FakeReadFrame(), lookup)
+    results = _execute(_graph([_detector(), _video()], [_edge()]), 0, FakeReadFrame(), lookup)
 
     assert results["v"].status == NodeStatus.OK
     assert results["d"].status == NodeStatus.OK
@@ -116,7 +145,7 @@ def test_動画が読めなければ動画はerror_検出はupstream_errorで検
     read_frame = FakeReadFrame(error=VideoUnreadableError("broken"))
     lookup = FakeLookup(_candidates())
 
-    results = execute_graph(_graph([_video(), _detector()], [_edge()]), 5, read_frame, lookup)
+    results = _execute(_graph([_video(), _detector()], [_edge()]), 5, read_frame, lookup)
 
     assert results["v"].status == NodeStatus.ERROR
     assert results["v"].error_code == "video_unreadable"
@@ -131,7 +160,7 @@ def test_接続済みの検出Aと未接続の検出BではAがokでBはunconnec
     lookup = FakeLookup(_candidates())
     nodes = [_video(), _detector("a", threshold=0.70), _detector("b", threshold=0.10)]
 
-    results = execute_graph(_graph(nodes, [_edge(target="a")]), 5, FakeReadFrame(), lookup)
+    results = _execute(_graph(nodes, [_edge(target="a")]), 5, FakeReadFrame(), lookup)
 
     assert results["a"].status == NodeStatus.OK
     assert _confidences(results["a"].output) == [0.91]
@@ -143,7 +172,7 @@ def test_接続済みの検出Aと未接続の検出BではAがokでBはunconnec
 def test_未接続の検出しか無ければ検出を引かない() -> None:
     lookup = FakeLookup(_candidates())
 
-    results = execute_graph(_graph([_video(), _detector()], []), 5, FakeReadFrame(), lookup)
+    results = _execute(_graph([_video(), _detector()], []), 5, FakeReadFrame(), lookup)
 
     assert results["v"].status == NodeStatus.OK
     assert results["d"].status == NodeStatus.UNCONNECTED
@@ -154,7 +183,7 @@ def test_動画入力が無く検出だけなら検出はunconnectedで何も呼
     read_frame = FakeReadFrame()
     lookup = FakeLookup(_candidates())
 
-    results = execute_graph(_graph([_detector()], []), 5, read_frame, lookup)
+    results = _execute(_graph([_detector()], []), 5, read_frame, lookup)
 
     assert results == {"d": results["d"]}
     assert results["d"].status == NodeStatus.UNCONNECTED
@@ -166,21 +195,19 @@ def test_人物検出は引いた検出をしきい値で絞り_無い理由のc
     nodes = [_video(), _detector("high", threshold=0.70), _detector("low", threshold=0.50)]
     edges = [_edge(target="high"), _edge(target="low")]
 
-    results = execute_graph(_graph(nodes, edges), 5, FakeReadFrame(), FakeLookup(_candidates()))
+    results = _execute(_graph(nodes, edges), 5, FakeReadFrame(), FakeLookup(_candidates()))
 
     assert _confidences(results["low"].output) == [0.67, 0.91]
     assert _confidences(results["high"].output) == [0.91]
 
-    not_analyzed = execute_graph(
-        _graph(nodes, edges), 5, FakeReadFrame(), FakeLookup("not_analyzed")
-    )
+    not_analyzed = _execute(_graph(nodes, edges), 5, FakeReadFrame(), FakeLookup("not_analyzed"))
 
     assert not_analyzed["v"].status == NodeStatus.OK
     for node_id in ("high", "low"):
         assert not_analyzed[node_id].status == NodeStatus.ERROR
         assert not_analyzed[node_id].error_code == "not_analyzed"
 
-    missing = execute_graph(
+    missing = _execute(
         _graph(nodes, edges),
         5,
         FakeReadFrame(),
@@ -192,7 +219,7 @@ def test_人物検出は引いた検出をしきい値で絞り_無い理由のc
 
 
 def test_人物が0人ならokで空の検出結果() -> None:
-    results = execute_graph(
+    results = _execute(
         _graph([_video(), _detector()], [_edge()]), 15, FakeReadFrame(), FakeLookup([])
     )
 
@@ -204,9 +231,7 @@ def test_動画が未選択ならvideo_not_selectedで読み込みも検出の�
     read_frame = FakeReadFrame()
     lookup = FakeLookup(_candidates())
 
-    results = execute_graph(
-        _graph([_video(video=None), _detector()], [_edge()]), 5, read_frame, lookup
-    )
+    results = _execute(_graph([_video(video=None), _detector()], [_edge()]), 5, read_frame, lookup)
 
     assert results["v"].status == NodeStatus.ERROR
     assert results["v"].error_code == "video_not_selected"
@@ -217,14 +242,14 @@ def test_動画が未選択ならvideo_not_selectedで読み込みも検出の�
 
 def test_ドメイン例外以外の予期しない例外は捕まえずに上位へ投げる() -> None:
     with pytest.raises(RuntimeError, match="unexpected"):
-        execute_graph(
+        _execute(
             _graph([_video(), _detector()], [_edge()]),
             5,
             FakeReadFrame(error=RuntimeError("unexpected")),
             FakeLookup(_candidates()),
         )
     with pytest.raises(RuntimeError, match="lookup crashed"):
-        execute_graph(
+        _execute(
             _graph([_video(), _detector()], [_edge()]),
             5,
             FakeReadFrame(),
@@ -251,7 +276,7 @@ def test_読み込みと検出の引き出しのログには呼び出し元の�
         {"nodes": [_video("v1"), _detector("d1")], "edges": [_edge("v1", "d1")]}
     )
 
-    execute_graph(graph, 0, read_frame, lookup)
+    _execute(graph, 0, read_frame, lookup)
     log_event("test.after")
 
     lines = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
@@ -272,7 +297,7 @@ def test_読み込みが失敗してもログのノードIDは外れる(capsys: 
         {"nodes": [_video("v1"), _detector("d1")], "edges": [_edge("v1", "d1")]}
     )
 
-    results = execute_graph(graph, 0, read_frame, FakeLookup())
+    results = _execute(graph, 0, read_frame, FakeLookup())
     log_event("test.after")
 
     lines = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
@@ -281,3 +306,31 @@ def test_読み込みが失敗してもログのノードIDは外れる(capsys: 
         "test.after": None,
     }
     assert results["v1"].status == NodeStatus.ERROR
+
+
+def _tracker(node_id: str = "t") -> dict[str, Any]:
+    return {"id": node_id, "type": "tracker", "params": {}}
+
+
+def _detections_edge(source: str = "d", target: str = "t") -> dict[str, Any]:
+    return {
+        "source": source,
+        "sourcePort": "detections",
+        "target": target,
+        "targetPort": "detections",
+    }
+
+
+def test_追跡ノードは未接続ならunconnected_つながれば人物検出のしきい値で追跡を引く() -> None:
+    tracks = [Track(box=(200.0, 50.0, 300.0, 400.0), track_id=3, confidence=0.91)]
+    track_frame = FakeTrackFrame(tracks)
+    nodes = [_video(), _detector(threshold=0.7), _tracker("t"), _tracker("u")]
+    graph = _graph(nodes, [_edge(), _detections_edge()])
+
+    results = _execute(graph, 5, FakeReadFrame(), FakeLookup(_candidates()), track_frame)
+
+    assert results["t"].status == NodeStatus.OK
+    assert results["t"].output == TrackedFrame(tracks=tracks)
+    assert track_frame.calls == [("a.mp4", 5, 0.7)]
+    assert results["u"].status == NodeStatus.UNCONNECTED
+    assert results["u"].output is None

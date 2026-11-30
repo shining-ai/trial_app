@@ -1,6 +1,6 @@
 # プラン 03: tracking（一括解析の結果の上で人物を追跡し、追跡 ID を表示する）
 
-状態: 承認
+状態: テスト中
 元資料: `docs/requirements/tracking.md`（ストーリー 1、FR-001〜007、SC-001）、`docs/requirements/batch-analysis.md`、`docs/requirements/frame-preview.md`、プラン 02、ADR-0001・ADR-0002・ADR-0003
 
 ## 1. 概要
@@ -69,7 +69,7 @@ docs:
 
 ## 5. 新規テストケース
 
-総数の上限 11（シナリオ 4 + FR 7）に対し、テスト関数で 9 本（E 3・B 5・F 1）。FR-004 は E3、FR-007（保存しない）はファイルを書く経路が無いことで足り、テストを書かない。
+総数の上限 11（シナリオ 4 + FR 7）に対し、テスト関数で 10 本（E 3・B 6・F 1。B4 は工程 D で 2 関数に分けた）。FR-004 は E3、FR-007（保存しない）はファイルを書く経路が無いことで足り、テストを書かない。
 
 E2E（`e2e/tracking.spec.ts`。動画入力 → 人物検出 → 追跡、`e2e-people.mp4` を範囲 0〜29 で解析してから。前後の片付けは `batch-analysis.spec.ts` と同じ「走っている解析の中断 → `data/analyses/e2e-people.mp4.json` の削除」。`workers: 1` の前提も同じ）:
 - E1【受け入れ】フレーム 9 → 0 → 9 の各回で、追跡ノードの画像が見え、「追跡数 n」の n = 人物検出の検出数 = `track-box` の数 = `track-label` の数。`track-label` の ID の組がフレーム 0 と 9 で同じ。2 回目の 9 は 1 回目と `track-label` の並びと各 `track-box` の位置・大きさ（x・y・width・height 属性）が同じ ／ シナリオ 1（高）
@@ -89,7 +89,7 @@ E2E（`e2e/tracking.spec.ts`。動画入力 → 人物検出 → 追跡、`e2e-p
 成功基準の計測（工程 G の `/verify-run`。テストにはしない）:
 - SC-001: 1280x720・300 フレームの mp4 を一時的に `data/videos/verify-sc-300.mp4` として作り（計測後に動画と結果のファイルを消す）、範囲 0〜299 を解析する。動画入力 → 人物検出 → 追跡のグラフでフレーム 299 を表示し、しきい値を変えてから全ノードの表示が更新されるまでの時間を Playwright で 10 回計測（毎回違うしきい値にして記憶に当てない）し、最大値が 1 秒以内を確かめる
 
-受け入れテストの固定: （工程 C が書く）
+受け入れテストの固定: f85afd7（`e2e/tracking.spec.ts`、`e2e/pipeline-page.ts` の `setUpTrackingPipeline`・`trackCount`、`backend/tests/unit/features/tracking/test_tracking_while_analyzing.py`）
 
 ## 6. 実装順
 
@@ -127,6 +127,16 @@ E2E（`e2e/tracking.spec.ts`。動画入力 → 人物検出 → 追跡、`e2e-p
 - [A] 解析中の code は `analysis_in_progress`（解析の開始の 409 の `analysis_running` とは別の名前） ／ `analysis_running` を使い回す ／ 開始の失敗（別の解析が走っている）とノードの状態で文言が違い、同じ code に 2 つの文言を持たせない ／ code の名前を変える ／ 高
 - [A] シナリオ 4 は E2E ではなく backend の単体（B1）で守る ／ E2E で解析中を待ち受ける ／ 30 フレームの動画の 10 フレームの解析は 1 秒未満で終わり、「処理済みで未完了」を画面で確実に作れない ／ 長い E2E 用の動画を足す ／ 高
 - [A] 追跡ノードの preview は上流をたどって動画入力の画像を使う ／ 追跡の応答に画像を含める ／ 画像を二重に送らない。動画入力は 1 つまで ／ `nodeView` の 1 箇所 ／ 高
+
+- [C] 受け入れテストは本セッションで書いた（工程 A・B で既存コードを読んでいたため、要件の Given / When / Then と値だけを出典にし、実装の現状を期待値にしないよう点検した） ／ 実装を読んでいないサブエージェントに書かせる ／ B1 は runner・execute_graph などの内部の関数を呼ぶ形がプランで決まっており、渡す文脈が大きい ／ テストを別の体に書き直させる ／ 高
+- [C] B1 の Red を import エラーでなく振る舞いで確かめるため、`tracking/service.py`・`track_cache.py`・`analysis/service.lookup_sequence`・`execute_graph` の引数の骨組み（NotImplementedError）を先に置いた（コミットには含めず工程 D で実装する） ／ import エラーのまま固定する ／ phase-implement.md「import エラーは Red ではない」 ／ 骨組みを消す ／ 高
+
+- [D] `execute_graph` の `track_frame` は必須の引数にし、既存の `test_execution.py` は追跡を呼ぶと失敗する偽物を渡す小さな包み `_execute` 経由にした（振る舞いの期待値は変えない） ／ 省略可能な引数にする ／ 本番で渡し忘れを型で捕まえる ／ 引数に既定値を足す ／ 高
+- [D] 既存のテストで「未知の種別」の例に使っていた `"tracker"` を `"renderer"` に変えた（`test_graph_validation.py`・`test_request_models.py`・`test_node_types.py`） ／ そのままにする ／ 追跡が既知の種別になり、未知の種別の例として成り立たない ／ 名前を戻す ／ 高
+- [D] `test_pipeline_api.py` の TestClient は `get_track_frame` も差し替える（追跡ノードを含まないので呼ばれると失敗する偽物）。差し替えないと本物の runner の作成で設定を読みに行き 500 になる ／ 本物の依存を使う ／ 単体で環境変数・保存先に触れない ／ 差し替えを外す ／ 高
+- [D] 実行の分岐で、どの種別にも当たらないノードは `ValueError`（定義と実行の食い違い。graph_validation が未知の種別を拒むので通常は来ない） ／ 黙って unconnected にする ／ 食い違いを隠さない ／ 分岐を変える ／ 高
+- [D] 保存ファイルの識別は `AnalysisStore.load_with_key` で返す（`load` はその薄い包み） ／ `SavedAnalysis` に識別のフィールドを足す ／ `SavedAnalysis` は保存の入力にも使うので、読み込みでしか決まらない値を混ぜない ／ 戻り値の形を変える ／ 高
+- [E] 手動の最小ミューテーション: フレームごとに新しい tracker（B4 が Red）、`analysis_in_progress` を返さない（B1 が Red）、しきい値で絞らない（B4 が Red）、追跡ノードの画像を直接の上流だけから探す（E1 が Red）、ID の文字を並び順にする（F1 が Red）。どれも戻して Green を確かめた
 
 ## レビューで確定した判断
 

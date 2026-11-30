@@ -1,6 +1,7 @@
 """パイプラインの実行。runId を作り、検証 → 実行 → プレビュー化して応答の形にする。
 
-フレームの読み込みと解析済みの検出の引き出しは引数（controller が依存として注入）で受け取る。
+フレームの読み込み・解析済みの検出の引き出し・追跡の結果の引き出しは、引数
+（controller が依存として注入）で受け取る。
 予期しない例外は `err` 付きで記録して再送出する（500 になる。logging.md ルール 3）。
 """
 
@@ -13,6 +14,8 @@ from video_node.features.pipeline.execution import (
     FrameData,
     NodeResult,
     ReadFrame,
+    TrackedFrame,
+    TrackFrame,
     execute_graph,
 )
 from video_node.features.pipeline.graph_validation import GraphError, validate_graph
@@ -27,6 +30,8 @@ from video_node.features.pipeline.request_models import (
     RunRequest,
     RunResponse,
     SourceInfo,
+    TrackerOutput,
+    TrackItem,
     VideoInputOutput,
 )
 from video_node.features.videos import service as videos_service
@@ -54,7 +59,7 @@ def read_frame_data(name: str, index: int) -> FrameData:
 
 
 def run_pipeline(
-    request: RunRequest, read_frame: ReadFrame, lookup: LookupDetections
+    request: RunRequest, read_frame: ReadFrame, lookup: LookupDetections, track_frame: TrackFrame
 ) -> RunResponse:
     """グラフを 1 フレーム分実行して応答を作る。不正なグラフは InvalidGraphError。"""
     run_id = uuid.uuid4().hex
@@ -70,7 +75,7 @@ def run_pipeline(
         if errors:
             log_event("pipeline.run.invalid", codes=[error.code for error in errors])
             raise InvalidGraphError(errors)
-        results = execute_graph(request.graph, request.frame_index, read_frame, lookup)
+        results = execute_graph(request.graph, request.frame_index, read_frame, lookup, track_frame)
         response = RunResponse(
             run_id=run_id,
             nodes={node_id: _to_node_result(result) for node_id, result in results.items()},
@@ -101,6 +106,8 @@ def _to_node_result(result: NodeResult) -> NodeRunResult:
         return NodeRunResult(status=result.status, error=error)
     if isinstance(result.output, FrameData):
         return NodeRunResult(status=result.status, output=_video_output(result.output))
+    if isinstance(result.output, TrackedFrame):
+        return NodeRunResult(status=result.status, output=_tracker_output(result.output))
     assert isinstance(result.output, list)
     return NodeRunResult(status=result.status, output=_detector_output(result.output))
 
@@ -122,5 +129,14 @@ def _detector_output(detections: list[Detection]) -> PersonDetectorOutput:
         detections=[
             DetectionItem(box=detection.box, confidence=detection.confidence)
             for detection in detections
+        ]
+    )
+
+
+def _tracker_output(tracked: TrackedFrame) -> TrackerOutput:
+    return TrackerOutput(
+        tracks=[
+            TrackItem(box=track.box, track_id=track.track_id, confidence=track.confidence)
+            for track in tracked.tracks
         ]
     )

@@ -88,7 +88,14 @@ export function PersonDetectorNode({ id, data }: NodeProps<Node<PersonDetectorNo
             ))}
           </ul>
           {preview && (
-            <DetectionOverlay image={preview.image} source={preview.source} detections={detections} />
+            <DetectionOverlay
+              image={preview.image}
+              source={preview.source}
+              boxes={detections}
+              imageTestId="detection-image"
+              boxTestId="detection-box"
+              alt="検出結果"
+            />
           )}
         </>
       )}

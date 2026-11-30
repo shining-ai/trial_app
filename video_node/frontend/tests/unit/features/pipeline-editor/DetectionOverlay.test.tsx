@@ -4,6 +4,8 @@ import { DetectionOverlay } from '../../../../src/features/pipeline-editor/Detec
 
 const image = { jpegBase64: 'AAAA', width: 640, height: 360 }
 const source = { width: 1280, height: 720 }
+// 人物検出ノードが渡す testid と代替テキスト
+const testIds = { imageTestId: 'detection-image', boxTestId: 'detection-box', alt: '検出結果' }
 
 describe('DetectionOverlay', () => {
   it('検出 2 件を元動画の座標からプレビューの座標に変換した枠 2 個で重ねる', () => {
@@ -11,10 +13,8 @@ describe('DetectionOverlay', () => {
       <DetectionOverlay
         image={image}
         source={source}
-        detections={[
-          { box: [640, 360, 1280, 720], confidence: 0.91 },
-          { box: [0, 0, 128, 72], confidence: 0.67 },
-        ]}
+        {...testIds}
+        boxes={[{ box: [640, 360, 1280, 720] }, { box: [0, 0, 128, 72] }]}
       />,
     )
     const boxes = screen.getAllByTestId('detection-box')
@@ -30,17 +30,17 @@ describe('DetectionOverlay', () => {
   })
 
   it('SVG の座標系はプレビュー画像の幅と高さに合わせる', () => {
-    const { container } = render(<DetectionOverlay image={image} source={source} detections={[]} />)
+    const { container } = render(<DetectionOverlay image={image} source={source} boxes={[]} {...testIds} />)
     expect(container.querySelector('svg')).toHaveAttribute('viewBox', '0 0 640 360')
   })
 
   it('画像は JPEG の data URL で表示する', () => {
-    render(<DetectionOverlay image={image} source={source} detections={[]} />)
+    render(<DetectionOverlay image={image} source={source} boxes={[]} {...testIds} />)
     expect(screen.getByTestId('detection-image')).toHaveAttribute('src', 'data:image/jpeg;base64,AAAA')
   })
 
   it('検出が空なら枠は 0 個で、画像は表示する', () => {
-    render(<DetectionOverlay image={image} source={source} detections={[]} />)
+    render(<DetectionOverlay image={image} source={source} boxes={[]} {...testIds} />)
     expect(screen.queryAllByTestId('detection-box')).toHaveLength(0)
     expect(screen.getByTestId('detection-image')).toBeInTheDocument()
   })

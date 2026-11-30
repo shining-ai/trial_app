@@ -45,6 +45,20 @@ def test_正しい2ノードの接続ではエラーなし() -> None:
     assert validate_graph(_graph([_video(), _detector()], [_edge()])) == []
 
 
+def test_追跡の入力には検出結果の出力だけをつなげ_画像の出力はtype_mismatch() -> None:
+    tracker = {"id": "t", "type": "tracker", "params": {}}
+    from_detector = _edge(
+        source="d", target="t", source_port="detections", target_port="detections"
+    )
+    from_video = _edge(source="v", target="t", source_port="image", target_port="detections")
+
+    accepted = validate_graph(_graph([_video(), _detector(), tracker], [_edge(), from_detector]))
+    rejected = validate_graph(_graph([_video(), _detector(), tracker], [_edge(), from_video]))
+
+    assert accepted == []
+    assert rejected == [GraphError(code="type_mismatch", node_id="t")]
+
+
 def test_空のグラフではエラーなし() -> None:
     assert validate_graph(_graph([], [])) == []
 
@@ -79,7 +93,7 @@ def test_同じ入力に2本つなぐとtoo_many_connections() -> None:
 
 
 def test_未知の種別はunknown_node_type() -> None:
-    nodes = [_video(), {"id": "t", "type": "tracker", "params": {}}]
+    nodes = [_video(), {"id": "t", "type": "renderer", "params": {}}]
 
     errors = validate_graph(_graph(nodes, []))
 

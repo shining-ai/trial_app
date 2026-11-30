@@ -19,3 +19,12 @@ export const personDetectorDefinition: NodeTypeDefinition = {
   outputs: [{ id: 'detections', dataType: 'detections' }],
   params: [{ id: 'threshold', kind: 'number', min: 0.05, max: 1, step: 0.05, default: 0.5 }],
 }
+
+export const trackerDefinition: NodeTypeDefinition = {
+  type: 'tracker',
+  label: '追跡',
+  maxInstances: null,
+  inputs: [{ id: 'detections', dataType: 'detections', maxConnections: 1 }],
+  outputs: [{ id: 'tracks', dataType: 'tracks' }],
+  params: [],
+}

@@ -120,11 +120,11 @@ def test_既知の種別で定義に無いparamsのキーがあれば形の不�
 
 def test_未知の種別のノードは形としては受け付けparamsもそのまま残す() -> None:
     body = _request()
-    body["graph"]["nodes"].append({"id": "t", "type": "tracker", "params": {"anything": "x"}})
+    body["graph"]["nodes"].append({"id": "t", "type": "renderer", "params": {"anything": "x"}})
 
     request = RunRequest.model_validate(body)
 
-    assert request.graph.nodes[2].type == "tracker"
+    assert request.graph.nodes[2].type == "renderer"
     assert request.graph.nodes[2].params == {"anything": "x"}
 
 

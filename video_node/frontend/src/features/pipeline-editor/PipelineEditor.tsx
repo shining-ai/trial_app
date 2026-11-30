@@ -31,6 +31,7 @@ import type {
   RunResponse,
 } from './pipeline.types'
 import { PersonDetectorNode, type PersonDetectorNodeData } from './PersonDetectorNode'
+import { TrackerNode, type TrackerNodeData } from './TrackerNode'
 import {
   collectFrameCounts,
   defaultParams,
@@ -49,6 +50,7 @@ const ANALYSIS_POLL_MS = 500
 const nodeTypes = {
   video_input: VideoInputNode,
   person_detector: PersonDetectorNode,
+  tracker: TrackerNode,
 } as unknown as NodeTypes
 
 // 保存するノードの中身は params だけ。結果などの表示用の値は描画のたびに作る
@@ -328,7 +330,7 @@ export function PipelineEditor({ initialGraph }: Props) {
     }
     // どの種別にも同じ形のデータを渡し、各コンポーネントが必要な項目だけを使う（種別名で分岐しない）
     const selectedName = videoNames[node.id]
-    const data: VideoInputNodeData & PersonDetectorNodeData = {
+    const data: VideoInputNodeData & PersonDetectorNodeData & TrackerNodeData = {
       definition,
       params: node.data.params,
       ...nodeView(definition, node.id, graph.edges, results, processing),

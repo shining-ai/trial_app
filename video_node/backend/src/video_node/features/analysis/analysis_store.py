@@ -78,7 +78,8 @@ class InvalidSavedFileError(ValueError):
     """保存ファイルの中身が形式に合わない（範囲と frames の長さ・ファイル名と動画名の食い違い）。"""
 
 
-_CacheKey = tuple[str, int, int]
+# 保存ファイルの識別（パス・大きさ・更新日時）。読み込みの LRU のキーで、追跡の記憶のキーにも使う
+StoreKey = tuple[str, int, int]
 
 
 class AnalysisStore:
@@ -86,7 +87,7 @@ class AnalysisStore:
 
     def __init__(self, directory: Path) -> None:
         self.directory = directory
-        self._cache: OrderedDict[_CacheKey, SavedAnalysis | None] = OrderedDict()
+        self._cache: OrderedDict[StoreKey, SavedAnalysis | None] = OrderedDict()
         self._lock = threading.Lock()
 
     def save(self, analysis: SavedAnalysis) -> None:
@@ -118,6 +119,14 @@ class AnalysisStore:
 
     def load(self, name: str) -> SavedAnalysis | None:
         """保存済みの結果を返す。無い・読めない・形が違う・保存先に置けない名前のときは None。"""
+        loaded = self.load_with_key(name)
+        return loaded[0] if loaded is not None else None
+
+    def load_with_key(self, name: str) -> tuple[SavedAnalysis, StoreKey] | None:
+        """保存済みの結果と、その保存ファイルの識別を返す。無いときは `load` と同じく None。
+
+        同じ範囲を解析し直して保存が置き換われば、識別も変わる。
+        """
         try:
             path = self._path(name)
         except ValueError as e:
@@ -131,17 +140,18 @@ class AnalysisStore:
         except OSError as e:
             log_event("analysis.store.load", err=e, video=name)
             return None
-        key: _CacheKey = (str(path), info.st_size, info.st_mtime_ns)
+        key: StoreKey = (str(path), info.st_size, info.st_mtime_ns)
         with self._lock:
             if key in self._cache:
                 self._cache.move_to_end(key)
-                return self._cache[key]
+                cached = self._cache[key]
+                return (cached, key) if cached is not None else None
         analysis = self._read(path, name, is_symlink=stat.S_ISLNK(info.st_mode))
         with self._lock:
             self._cache[key] = analysis
             while len(self._cache) > CACHE_MAX_ENTRIES:
                 self._cache.popitem(last=False)
-        return analysis
+        return (analysis, key) if analysis is not None else None
 
     def _read(self, path: Path, name: str, *, is_symlink: bool) -> SavedAnalysis | None:
         try:

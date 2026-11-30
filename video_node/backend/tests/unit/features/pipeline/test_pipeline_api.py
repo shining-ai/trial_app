@@ -1,6 +1,7 @@
 """パイプラインの API（`GET /api/node-types`・`POST /api/pipeline/run`）の単体テスト。
 
-TestClient を使い、差し替えるのは依存の `read_frame` と解析済みの検出の引き出し（lookup）だけ。
+TestClient を使い、差し替えるのは依存の `read_frame` と解析済みの検出の引き出し（lookup）と、
+追跡の結果の引き出し（追跡ノードを含まないので呼ばれないことを確かめる偽物）だけ。
 動画名の照合を確かめるテストでは `read_frame` は本物（videos service）を使い、
 その先の PyAV の読み込み（`read_video_frame`）だけを差し替える。
 期待値はプラン 01 の 3 章 API と 5 章 API の項目（検出の引き出しはプラン 02 の 3 章）。
@@ -22,6 +23,7 @@ from video_node.features.analysis.dependencies import get_lookup
 from video_node.features.analysis.detections import Detection
 from video_node.features.pipeline.controller import get_read_frame
 from video_node.features.pipeline.execution import FrameData
+from video_node.features.tracking.dependencies import get_track_frame
 from video_node.features.videos import service as videos_service
 from video_node.features.videos.frame_index import FrameOutOfRangeError
 from video_node.features.videos.video_reader import VideoFrame
@@ -65,6 +67,10 @@ class FakeLookup:
         return list(self.detections)
 
 
+def _not_tracked(video: str, frame_index: int, threshold: float) -> list[Any]:
+    raise AssertionError("track_frame must not be called in a graph without a tracker")
+
+
 def _client(
     read_frame: FakeReadFrame | None = None, detect: FakeLookup | None = None
 ) -> TestClient:
@@ -73,6 +79,7 @@ def _client(
         app.dependency_overrides[get_read_frame] = lambda: read_frame
     if detect is not None:
         app.dependency_overrides[get_lookup] = lambda: detect
+    app.dependency_overrides[get_track_frame] = lambda: _not_tracked
     return TestClient(app, raise_server_exceptions=False)
 
 
@@ -101,7 +108,7 @@ def test_ノード種別の定義がプランの値で返る() -> None:
 
     assert response.status_code == 200
     by_type = {item["type"]: item for item in response.json()}
-    assert set(by_type) == {"video_input", "person_detector"}
+    assert set(by_type) == {"video_input", "person_detector", "tracker"}
 
     video = by_type["video_input"]
     assert video["label"] == "動画入力"
