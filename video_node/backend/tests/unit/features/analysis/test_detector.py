@@ -1,4 +1,4 @@
-"""人物検出器（features/pipeline/detector.py）の単体テスト。
+"""人物検出器（features/analysis/detector.py）の単体テスト。
 
 差し替えるのは外部ライブラリの境界だけ: `sys.modules` に偽の `torch`（`cuda.is_available`）・
 `ultralytics`（`YOLO`）・`ultralytics.utils`（`SETTINGS`）を入れる。本物の torch と ultralytics は
@@ -15,9 +15,9 @@ from typing import Any
 import numpy as np
 import pytest
 
-from video_node.features.pipeline import detector
-from video_node.features.pipeline.detections import Detection
-from video_node.features.pipeline.detector import (
+from video_node.features.analysis import detector
+from video_node.features.analysis.detections import Detection
+from video_node.features.analysis.detector import (
     GpuUnavailableError,
     InferenceFailedError,
     ModelUnavailableError,

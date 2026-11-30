@@ -17,5 +17,5 @@ export const personDetectorDefinition: NodeTypeDefinition = {
   maxInstances: null,
   inputs: [{ id: 'image', dataType: 'image', maxConnections: 1 }],
   outputs: [{ id: 'detections', dataType: 'detections' }],
-  params: [{ id: 'threshold', kind: 'number', min: 0, max: 1, step: 0.05, default: 0.5 }],
+  params: [{ id: 'threshold', kind: 'number', min: 0.05, max: 1, step: 0.05, default: 0.5 }],
 }

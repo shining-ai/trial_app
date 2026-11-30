@@ -1,7 +1,8 @@
 """検証済みのグラフを 1 フレーム分実行し、ノードごとの状態と出力を決める。
 
-フレームの読み込みと推論（I/O）は引数の関数で受け取り、このモジュールは順序と状態の判定だけを持つ。
-状態の判定（上流でエラー・未接続）はここ 1 箇所に置く（ADR-0001）。
+フレームの読み込みと、保存済みの検出の引き出し（I/O）は引数の関数で受け取り、このモジュールは順序と
+状態の判定だけを持つ。状態の判定（上流でエラー・未接続）はここ 1 箇所に置く（ADR-0001・ADR-0003）。
+推論はしない。人物検出ノードは解析済みの検出を引き、ノードのしきい値で絞るだけ（ADR-0003）。
 副作用は 1 つだけ: I/O の呼び出し中、ログの相関 ID（nodeId）を contextvars に設定する。
 
 前提: グラフは graph_validation を通っている（種別・ポート・接続数・パラメータが定義どおり）。
@@ -14,10 +15,10 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from video_node.features.pipeline.detections import Detection, filter_by_threshold
+from video_node.features.analysis.detections import Detection, filter_by_threshold
+from video_node.features.analysis.frame_lookup import LookupDetections
 from video_node.features.pipeline.node_types import (
     IMAGE_PORT_ID,
-    PERSON_DETECTOR,
     THRESHOLD_PARAM_ID,
     VIDEO_INPUT,
     VIDEO_PARAM_ID,
@@ -51,28 +52,16 @@ class NodeResult:
 
 
 ReadFrame = Callable[[str, int], FrameData]
-# 第 2 引数は推論に渡すしきい値の最小値。NMS 向けに conf を少し下げるのは detector 側の責務
-Detect = Callable[[np.ndarray, float], list[Detection]]
-
-
-@dataclass
-class _Inference:
-    """1 run で 1 回だけ行う推論の結果。detections か error_code のどちらかが入る。"""
-
-    detections: list[Detection] | None = None
-    error_code: str | None = None
 
 
 def execute_graph(
-    graph: Graph, frame_index: int, read_frame: ReadFrame, detect: Detect
+    graph: Graph, frame_index: int, read_frame: ReadFrame, lookup: LookupDetections
 ) -> dict[str, NodeResult]:
     """グラフをトポロジカル順に実行し、ノード ID → 結果を返す。"""
     nodes_by_id = {node.id: node for node in graph.nodes}
     image_sources = _image_sources(graph.edges)
-    min_threshold = _min_threshold_of_detectors_on_video(nodes_by_id, image_sources)
 
     results: dict[str, NodeResult] = {}
-    inference: _Inference | None = None
     for node in _topological_order(graph):
         if node.type == VIDEO_INPUT.type:
             results[node.id] = _run_video_input(node, frame_index, read_frame)
@@ -87,19 +76,8 @@ def execute_graph(
         if source.status != NodeStatus.OK or not isinstance(source.output, FrameData):
             results[node.id] = NodeResult(status=NodeStatus.UPSTREAM_ERROR)
             continue
-        if inference is None:
-            # min_threshold は「動画入力につながった検出」から求めており、ここに来た時点で必ずある
-            assert min_threshold is not None
-            # 推論は 1 run で 1 回。ログの nodeId は推論のきっかけになった最初の検出ノードにする
-            inference = _infer(detect, source.output, min_threshold, node.id)
-        if inference.error_code is not None:
-            results[node.id] = NodeResult(status=NodeStatus.ERROR, error_code=inference.error_code)
-            continue
-        assert inference.detections is not None
-        results[node.id] = NodeResult(
-            status=NodeStatus.OK,
-            output=filter_by_threshold(inference.detections, node.params[THRESHOLD_PARAM_ID]),
-        )
+        video = nodes_by_id[source_id].params[VIDEO_PARAM_ID]
+        results[node.id] = _run_person_detector(node, video, frame_index, lookup)
     return results
 
 
@@ -118,15 +96,23 @@ def _run_video_input(node: GraphNode, frame_index: int, read_frame: ReadFrame) -
     return NodeResult(status=NodeStatus.OK, output=frame)
 
 
-def _infer(detect: Detect, frame: FrameData, min_threshold: float, node_id: str) -> _Inference:
-    # I/O 層のエラーログに nodeId を載せる（logging.md。値は contextvars で届く）
-    token = set_log_context(node_id=node_id)
+def _run_person_detector(
+    node: GraphNode, video: str, frame_index: int, lookup: LookupDetections
+) -> NodeResult:
+    """解析済みの検出を引き、ノードのしきい値で絞る。結果が無ければ理由の code で error にする。"""
+    token = set_log_context(node_id=node.id)
     try:
-        return _Inference(detections=detect(frame.rgb, min_threshold))
+        found = lookup(video, frame_index)
     except DomainError as e:
-        return _Inference(error_code=e.code)
+        return NodeResult(status=NodeStatus.ERROR, error_code=e.code)
     finally:
         reset_log_context(token)
+    if isinstance(found, str):
+        # 未解析・解析範囲外（ADR-0003。状態は増やさず error の code で表す）
+        return NodeResult(status=NodeStatus.ERROR, error_code=found)
+    return NodeResult(
+        status=NodeStatus.OK, output=filter_by_threshold(found, node.params[THRESHOLD_PARAM_ID])
+    )
 
 
 def _image_sources(edges: list[GraphEdge]) -> dict[str, str]:
@@ -135,27 +121,6 @@ def _image_sources(edges: list[GraphEdge]) -> dict[str, str]:
     画像入力の接続数の上限は 1（node_types の定義。graph_validation で検査済み）なので 1 対 1。
     """
     return {edge.target: edge.source for edge in edges if edge.target_port == IMAGE_PORT_ID}
-
-
-def _min_threshold_of_detectors_on_video(
-    nodes_by_id: dict[str, GraphNode], image_sources: dict[str, str]
-) -> float | None:
-    """動画入力に直接つながった人物検出のしきい値の最小値。該当が無ければ None。
-
-    推論を 1 run で 1 回にするため、全検出ノードの結果を最小しきい値の 1 回の推論から絞り込む。
-    これは「画像の入力元は動画入力 1 つだけ」（FR-002。動画入力は最大 1 つ）を前提にしている。
-    画像を出す種別が増えたり動画入力を複数置けるようになったら、入力元の画像ごとに推論する形へ直す。
-    未接続の検出ノードは推論に影響させない（最小値に含めない）。
-    """
-    thresholds = [
-        node.params[THRESHOLD_PARAM_ID]
-        for node in nodes_by_id.values()
-        if node.type == PERSON_DETECTOR.type
-        and node.id in image_sources
-        and image_sources[node.id] in nodes_by_id
-        and nodes_by_id[image_sources[node.id]].type == VIDEO_INPUT.type
-    ]
-    return min(thresholds) if thresholds else None
 
 
 def _topological_order(graph: Graph) -> list[GraphNode]:

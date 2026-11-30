@@ -147,14 +147,14 @@ def test_接続201本はgraph_too_large() -> None:
     assert validate_graph(_graph(nodes, edges)) == [GraphError(code="graph_too_large")]
 
 
-@pytest.mark.parametrize("threshold", [1.05, -0.05])
+@pytest.mark.parametrize("threshold", [1.05, 0.00])
 def test_範囲外のしきい値はparam_out_of_range(threshold: float) -> None:
     errors = validate_graph(_graph([_detector(threshold=threshold)], []))
 
     assert errors == [GraphError(code="param_out_of_range", node_id="d")]
 
 
-@pytest.mark.parametrize("threshold", [0.00, 1.00, 0.30, 0.70, 0.15000000000000002])
+@pytest.mark.parametrize("threshold", [0.05, 1.00, 0.30, 0.70, 0.15000000000000002])
 def test_範囲の両端と刻みに乗るしきい値はエラーなし(threshold: float) -> None:
     assert validate_graph(_graph([_detector(threshold=threshold)], [])) == []
 

@@ -1,8 +1,8 @@
-"""検出結果のしきい値フィルタ（features/pipeline/detections.py）の単体テスト。"""
+"""検出結果のしきい値フィルタ（features/analysis/detections.py）の単体テスト。"""
 
 import numpy as np
 
-from video_node.features.pipeline.detections import Detection, filter_by_threshold
+from video_node.features.analysis.detections import Detection, filter_by_threshold
 
 
 def _detections(confidences: list[float]) -> list[Detection]:

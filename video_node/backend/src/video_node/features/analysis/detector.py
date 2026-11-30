@@ -13,7 +13,7 @@ from typing import Any
 
 import numpy as np
 
-from video_node.features.pipeline.detections import Detection
+from video_node.features.analysis.detections import Detection
 from video_node.lib.config import get_model_path
 from video_node.lib.errors import DomainError
 from video_node.lib.logging import log_event
@@ -49,11 +49,6 @@ _model: Any = None
 _load_lock = threading.Lock()
 # GPU の呼び出しを直列化する
 _infer_lock = threading.Lock()
-
-
-def get_detector():
-    """FastAPI の依存。テストでは `app.dependency_overrides` で差し替える。"""
-    return detect_persons
 
 
 def detect_persons(rgb: np.ndarray, min_threshold: float) -> list[Detection]:
@@ -101,7 +96,7 @@ def _get_model() -> Any:
             raise error
         try:
             path = get_model_path()
-        except Exception as e:  # 設定の不足は run 全体の 500 にせず、検出ノードの失敗にとどめる
+        except Exception as e:  # 設定の不足も解析の失敗（model_unavailable）として画面に出す
             log_event("detector.load", err=e)
             raise ModelUnavailableError("model path is not configured") from e
         started = time.perf_counter()

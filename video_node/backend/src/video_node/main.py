@@ -4,6 +4,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from video_node.features.analysis.controller import router as analysis_router
 from video_node.features.pipeline.controller import router as pipeline_router
 from video_node.features.videos.controller import router as videos_router
 
@@ -30,6 +31,7 @@ def create_app() -> FastAPI:
 
     app.include_router(videos_router)
     app.include_router(pipeline_router)
+    app.include_router(analysis_router)
     return app
 
 
