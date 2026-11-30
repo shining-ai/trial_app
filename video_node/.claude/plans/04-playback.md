@@ -1,13 +1,50 @@
 # プラン 04: playback（フレームを自動で 1 つずつ進めて再生・停止する）
 
-状態: 下書き
-元資料: `docs/requirements/playback.md`（ストーリー 1、FR-001〜006）、`docs/requirements/tracking.md`、`docs/requirements/batch-analysis.md`、`docs/requirements/frame-preview.md`、プラン 01〜03、ADR-0001・ADR-0003・ADR-0004
+状態: 承認
+元資料: `docs/requirements/playback.md`（ストーリー 1、シナリオ 1〜3、FR-001〜007）、`docs/requirements/tracking.md`、`docs/requirements/batch-analysis.md`、`docs/requirements/frame-preview.md`（FR-005〜FR-007・FR-010）、プラン 01〜03、ADR-0001・ADR-0003・ADR-0004
 
 ## 1. 概要
 
+フレームの指定の欄に「再生」ボタンを足す。押すと今のフレームから 1 フレームずつ自動で進める。次へ進むのは、全ノードの結果が出てからにする。速さは動画の fps を超えない。次のフレームの結果を待つ間は、前のフレームの結果を表示したままにする（「処理中」で点滅させない）。止まるのは次のときで、ボタンは「再生」に戻る。
+
+- 最後のフレームに来たとき（自動）
+- 「停止」を押したとき
+- フレームを手で指定したとき・動画を切り替えたとき
+- 動画入力が失敗したとき・問い合わせ自体が失敗したとき
+
+バックエンドは変えない。
+
 ## 2. 背景
 
+`playback.md` ストーリー 1（`product.md` ストーリー 3 のシナリオ 1・2）に対応する。追跡（`tracking.md`）でフレームごとの ID は見られるようになったが、ID のつながりを見るには「次へ」を手で押し続けるしかない。今の画面は、フレームの指定（`frameIndex`）が変わると実行スケジューラ（`runScheduler.ts`）が `POST /api/pipeline/run` を呼び、今の指定（`key`）の結果だけを表示する作りになっている。再生は、この `frameIndex` を「今の `key` の結果が表示されたら」1 つ進めるだけで作れる。
+
 ## 3. 詳細設計
+
+変更するファイル（すべて `frontend/src/features/pipeline-editor/`。他の機能・`lib/`・バックエンドは変えない）:
+- `playback.ts`（新規。再生の判定と計算の純粋関数。時刻は引数で受け取る）
+  - `frameIntervalMs(fps: number | undefined): number` — `1000 / fps`。fps が `undefined`・有限でない・0 以下なら 30 fps とみなして `1000 / 30`（FR-002）
+  - `nextAdvanceDelayMs(lastAdvanceAt: number, now: number, fps: number | undefined): number` — `max(0, lastAdvanceAt + frameIntervalMs(fps) - now)`。前に進めた時刻（または再生を始めた時刻）から 1/fps 秒より早くは進めない（FR-002）
+  - `isLastFrame(frameIndex: number, frameCount: number): boolean` — `frameIndex >= frameCount - 1`。`playbackStep` と `FrameControl` の「再生」の無効化の両方から使う（既存の「次へ」の条件はこのプランでは触らない）
+  - `playbackOutcome(videoNodeIds: string[], current): PlaybackOutcome | null` — 今の `key` の結果（`current`。無ければ `null` を返す）を再生の判定用に要約する。問い合わせの失敗は `{ ok: false }`、成功は `{ ok: true, videoInputFailed, fps }`。`videoInputFailed` は動画入力ノード（`videoNodeIds` の最初。動画入力は 1 つまで、`frame-preview.md` FR-002）の `status === 'error'`。`fps` は同じノードの出力の `source.fps`（`isVideoOutput` で引く。`collectFrameCounts` と同じ型ガードを使う）
+  - `playbackStep(frameIndex, frameCount, outcome: PlaybackOutcome): 'advance' | 'stop'` — 問い合わせの失敗・`videoInputFailed`・`isLastFrame` なら `stop`、それ以外は `advance`（FR-003・FR-006）
+- `usePlayback.ts`（新規。再生の状態・時刻の取得・タイマーという副作用を閉じ込める層。判定と計算は `playback.ts` を呼ぶだけ。冒頭のコメントにこの役割を書く）
+  - 引数: `{ frameIndex, frameCount, setFrameIndex, shownKey, outcome }`。`shownKey` は結果が表示されている `key`（未表示なら `null`）、`outcome` はその `playbackOutcome`
+  - 返り値: `{ playing, toggle, stop }`。`toggle` は停止中なら再生を始め（開始の時刻を記録）、再生中なら止める
+  - `frameCount` が `undefined`（動画入力ノードの削除・総数が未知）なら、描画中に `playing` を `false` に合わせる（状態の更新だけ。タイマーの解除は `playing` を依存に持つ effect の後始末で行う）（FR-005）
+  - effect の依存は `playing`・`shownKey`（文字列）・`frameIndex`・`frameCount` と、`outcome` の各値（`ok`・`videoInputFailed`・`fps` のプリミティブ）にする。無関係な再描画でタイマーを掛け直さない
+  - 再生中に `shownKey` が `null` でなくなったら `playbackStep` を呼ぶ。`stop` なら止める。`advance` なら `nextAdvanceDelayMs(記録した時刻, performance.now(), fps)` だけ `setTimeout` で待って `setFrameIndex(frameIndex + 1)` し、その時刻を記録する（FR-002）
+- `FrameControl.tsx` — props に `playing: boolean`・`onPlayToggle: () => void` を足す。ボタン（`data-testid="playback-toggle"`）の文言は再生中「停止」、停止中「再生」。停止中で `isLastFrame(value, frameCount)` なら押せない（FR-001）。スライダー・番号入力・前へ・次へは今までどおり `onChange` を呼ぶ
+- `PipelineEditor.tsx`
+  - `playbackOutcome(Object.keys(videoNames), current)` と `current?.key` を `usePlayback` に渡す
+  - `FrameControl` の `onChange` を「`stop()` してから `setFrameIndex`」に包む（手動の指定で止める。FR-005）
+  - `handleParamChange` で動画を切り替えたとき（`videoParamChanged`。「（未選択）」を選ぶのも含む）に `stop()` する（FR-005）
+  - しきい値・ノード・接続・解析の変化では何もしない。`key` が変わるので `shownKey` が `null` に戻り、新しい結果が出てから進む（FR-005）
+  - 前の結果を残す表示（FR-007）: 再生で進めるときに、そのとき表示している結果・そのフレーム番号・それを出したグラフ（`JSON.stringify(graph)`）を `held` として持つ
+    - 使うのは次をすべて満たすときだけ: 今の `key` の結果がまだ無い・今のフレーム = `held` のフレーム + 1・`held` のグラフ = 今のグラフ。このとき `held` の結果を `processing: false` で表示に使う
+    - `held` を消すのは次のとき: 今の `key` の結果が出たとき（描画中に状態を合わせる）・手動でフレームを指定したとき・動画を切り替えたとき。これで、結果を出した後に解析の状態の変化で `key` が変わっても、前のフレームへは戻らない
+    - グラフが変わった（しきい値・ノード・接続の変更）ときは使わず、今までどおり「処理中」と FR-010 の表示になる
+    - 「停止」を押しても `held` は消さない。進めた先のフレームの結果が出るまで前の結果を残す（FR-007 の「そのフレームの結果が出るまで」の文面どおり）
+    - 判定は `playback.ts` の純粋関数 `heldResults(current, held, frameIndex, graphKey)` に置く
 
 判断済みの論点:
 - 再生は全フレームを順に表示する。今のフレームの全ノードの結果が表示されてから次へ進み、フレームを飛ばさない。実時間に合わせて飛ばす案は採らない（ID の入れ替わりを見落とすため）（開始時に人間と決定）
@@ -17,21 +54,152 @@
 - 動画の最後のフレームで自動で止める。解析済みの範囲の外でも止めない。フレームの手動指定・動画の切り替えで止め、しきい値・ノード・接続・解析の変化では止めない（開始時に人間と決定）
 - 再生を止める失敗は、動画入力ノードの失敗と実行の問い合わせ自体の失敗だけ。他のノードのエラー表示では止めない。この異常系は受け入れシナリオにせず FR-006 として単体でテストする（開始時に人間と決定）
 - テストの入力は既存の `e2e-people.mp4`（`backend/scripts/make_e2e_videos.py` が作る 1280x720・30 fps・30 フレーム）を使い、新しい E2E 用の動画は作らない（開始時に人間と決定）
+- 再生で進めたときは、次の結果が出るまで前のフレームの結果を表示したままにする（`playback.md` FR-007。工程 B のレビューを受けて人間と決定）
+- シナリオ 2・3 の「2 秒待っても変わらない」は、E2E で期限 2 秒の `page.waitForRequest`（次の `/api/pipeline/run`）が期限切れになることで確かめる。「起きないこと」を確かめる要件に限った `testing.md`「時間で待たない」の例外とし、ルールは変えない（工程 B のレビューを受けて人間と決定）
 
-【要確認】:
+【要確認】: なし
 
 ## 4. テスト影響範囲
 
+- `frontend/tests/unit/features/pipeline-editor/FrameControl.test.tsx` の `setup`: 必須の props（`playing`・`onPlayToggle`）が増えるので `playing={false}`・`onPlayToggle={vi.fn()}` を足す（振る舞いの期待値は変えない）
+- `PipelineEditor.test.tsx` の既存テスト: 再生を始めない限り振る舞いは変わらない（`held` は再生中だけ使う）。影響なし
+- E2E の既存 spec: フレームの指定の欄に要素が 1 つ増えるだけで、既存の testid は変えない。影響なし
+- バックエンドのテスト: 変更なし
+
 ## 5. 新規テストケース
+
+総数の上限 10（シナリオ 3 + FR 7）に対し 10 本（E2E 3・単体 7）。各 FR とシナリオを守るテストは次のとおり。
+
+- FR-001（文言の切り替え・最後のフレームで押せない）と FR-003（最後で自動で止まる）: E1
+- FR-004: E2
+- FR-005 の手動指定: E3。スライダー・番号入力・前へ・次へは同じ `onChange` を通るので、代表として番号入力だけを確かめる
+- FR-005 の「止めない」側: しきい値の変更（U6）を代表にする。ノード・接続・解析の変化も、しきい値と同じく `key` が変わって `shownKey` が `null` に戻る同じ道を通り、停止を呼ぶ箇所は手動指定と動画の切り替えの 2 箇所だけのため（Codex P1・ビジネス整合 P2-3 への回答）
+- シナリオ 1 の「1 ずつ増えながら」: E2E ではポーリングで途中の番号を取りこぼすので、飛ばさないことは U2 で守る
+
+E2E（`e2e/playback.spec.ts`）の前提と片付け:
+- グラフは動画入力 → 人物検出（0.50）→ 追跡。`e2e-people.mp4` を範囲 0〜29 で解析してから始める
+- 前後の片付けは `tracking.spec.ts` と同じ「走っている解析の中断 → `data/analyses/e2e-people.mp4.json` の削除」。`workers: 1` の前提も同じ
+- 「結果が出た」の確かめ方: 追跡数・検出数が見え、追跡数 = 検出数で、フレーム番号の区間に合った検出数になっている（0〜9 と 20〜29 は 1 以上、10〜19 は 0。要件の動画の内訳から）
+
+E2E のケース:
+- E1【受け入れ】シナリオ 1（高）・FR-001・FR-003
+  - フレーム 0 の結果が出た状態で `playback-toggle` を押す → 文言が「停止」になる
+  - フレーム番号の欄が 29 になり、文言が「再生」に戻って押せなくなる（この待ちだけ 60 秒の期限を明示する。30 回の実行が既定の 15 秒を超えうるため）
+  - そのとき追跡ノードの追跡数 = 人物検出ノードの検出数（1 以上）で、動画入力の画像・追跡の画像が見えている
+- E2【受け入れ】シナリオ 2（通常）・FR-004
+  - フレーム 0 から再生し、番号の欄が 5 以上 29 未満になったら「停止」を押す（`expect.poll` の間隔は 50 ms にして押し遅れを防ぐ）
+  - 文言が「再生」に戻ったときの番号 n を読み、各ノードにフレーム n の結果が出るのを待つ
+  - 期限 2 秒の `waitForRequest`（次の `/api/pipeline/run`）がタイムアウトの失敗（`TimeoutError`）で終わり、番号が n のまま。spec の該当箇所に「人間と決めた『時間で待たない』の例外」とコメントを書く
+- E3【受け入れ】シナリオ 3（通常）・FR-005
+  - フレーム 0 から再生し、番号が 1 以上で文言が「停止」であることを確かめてから、番号の欄に 25 を入れる（自動で止まった後に入れて素通りするのを防ぐ）
+  - 文言が「再生」に戻り、各ノードにフレーム 25 の結果（追跡数 = 検出数 ≥ 1）が出る
+  - E2 と同じ確かめ方で、番号が 25 のまま
+
+単体（frontend）の共通の前提:
+- `PipelineEditor.test.tsx` は既存と同じく、`runPipeline` などの通信関数だけを差し替える。30 フレームの動画・fps 10 の応答を使う
+- 偽のタイマーは、画面の準備（動画を選んで最初の結果が出るまで。`findBy*`・`waitFor` を使う）が済んでから `vi.useFakeTimers()` で始める。時計は `vi.advanceTimersByTimeAsync` で進め、偽のタイマー中は `findBy*`・`waitFor` を使わない
+
+単体のケース:
+- U1 `frameIntervalMs`・`nextAdvanceDelayMs`（`playback.test.ts`）FR-002
+  - `frameIntervalMs`: fps 25 → 40、fps 0 → 1000/30、`undefined`・`NaN` → 1000/30。0 以下の境界の両側は 0 と正の値（30 以外）で確かめる
+  - `nextAdvanceDelayMs(0, now, 10)`: now 50 → 50、150 → 0（時刻を過ぎていたら 0。1/fps のちょうどの両側は U2 で守る）
+- U2 再生の進み方（`PipelineEditor.test.tsx`、偽のタイマー）FR-002
+  - フレーム 3 で再生を始め、フレーム 3 の応答を返さないうちは、時間を 1 秒進めても `runPipeline` はフレーム 4 で呼ばれない（結果が出るまで進まない）
+  - 応答を返すとフレーム 4 で呼ばれる。フレーム 4 の応答をすぐ返すと、そこから 99 ms ではフレーム 5 で呼ばれず、100 ms で呼ばれる（1/fps の両側）
+  - 呼ばれたフレームの並びは 3, 4, 5 で、間を飛ばさない
+- U3 動画入力の失敗・問い合わせの失敗で止まる（2 通りを 1 本の表で）FR-006
+  - 再生中のフレーム 4 で、動画入力が `status: 'error'` の応答、または `runPipeline` の失敗（`ApiError` の 4xx・通信の失敗のどちらも `{ ok: false }` として止める）を返す
+  - ボタンが「再生」に戻り、時間を進めてもフレーム 5 では呼ばれない
+- U4 他のノードのエラーでは止まらない FR-006
+  - 再生中のフレーム 4 で、動画入力は ok・人物検出は `error`（`not_analyzed`）の応答を返す
+  - ボタンは「停止」のままで、フレーム 5 で呼ばれる
+- U5 動画の切り替え・動画入力ノードの削除で止まる（2 通りを 1 本の表で）FR-005
+  - 再生中に動画を `b.mp4` に替える → ボタンが「再生」に戻る。フレーム 0 で呼ばれ、その応答の後に時間を進めてもフレーム 1 では呼ばれない
+  - 動画入力ノードを削除する → 再生の欄が消える。パレットから動画入力を置き直して `a.mp4` を選ぶ → ボタンは「再生」で、フレーム 0 の応答の後に時間を進めてもフレーム 1 では呼ばれない
+- U6 しきい値の変更では止まらない FR-005
+  - 再生中のフレーム 4 の結果の表示中に、しきい値を 0.70 に変える
+  - 変えた直後、人物検出ノードは「処理中」になり、前の検出数を表示しない（FR-007 の但し書き。接続・ノードの変更も同じグラフの比較を通るので代表とする）
+  - ボタンは「停止」のまま。次はフレーム 4 をしきい値 0.70 で呼び、その応答の後にフレーム 5 をしきい値 0.70 で呼ぶ
+- U7 前の結果を残す FR-007
+  - 再生中、フレーム 3 の応答（検出 2 件）を表示した後、フレーム 4 の応答を返さずに保留する
+  - フレーム番号の欄は 4 で、動画入力・人物検出ノードは「処理中」ではなく、人物検出は検出数 2 を表示している
+  - 前の結果を残しているこの状態から、番号の欄に 5 を入れる → ボタンが「再生」に戻り、人物検出ノードは「処理中」になり、検出数 2 を表示しない（再生で進めたときに限ることの対照）
 
 受け入れテストの固定:
 
 ## 6. 実装順
 
+担当はすべて本セッション（上位モデル）。部品が小さくすべて `PipelineEditor` に集まるため、委任の受け渡しの方が高くつく。
+1. 工程 C: E1〜E3（`e2e/playback.spec.ts`）を書き、Red（`playback-toggle` が無い）を確かめて固定する。前提の解析・片付けのヘルパーは `tracking.spec.ts` と重なっても `e2e/pipeline-page.ts` に寄せない（既存の受け入れテストを動かさない）
+2. U1 → `playback.ts` の `frameIntervalMs`・`nextAdvanceDelayMs`
+3. `FrameControl.test.tsx` の `setup` を直し、`FrameControl` に props を足す
+4. U2 → `isLastFrame`・`playbackOutcome`・`playbackStep`・`usePlayback.ts`・`PipelineEditor` の配線
+5. U3・U4 → 停止の判定
+6. U5・U6 → `PipelineEditor` の停止のきっかけ
+7. U7 → `heldResults` と表示の切り替え
+8. E1〜E3 を Green に（`docker compose up -d --build`）
+9. 工程 F の観点別レビューで P0 / P1 を修正
+
 ## 7. コミット前テスト実行
+
+- `cd backend && uv run pytest`
+- `cd backend && uv run ruff check . && uv run ruff format --check .`
+- `cd frontend && npm test`
+- `cd frontend && npm run lint && npm run typecheck`
+- `npx playwright test`（全 spec。新規の `playback.spec.ts` と既存の `frame-preview`・`batch-analysis`・`tracking`）
 
 ## 8. スコープ外
 
+- `playback.md` のスコープ外のすべて（速さの切り替え、実時間で飛ばす再生、逆再生、繰り返し再生、範囲を指定した再生、キーボードでの操作、再生を速くするための変更、描画ノード、グラフの保存と読み込み）
+- 速さの計測（SC を課さないため。動作確認では再生が最後まで進むことだけを見る）
+
 ## 判断ログ
 
+- [A] 「結果が表示された」を今の `key` の結果（`current`）があることで判定する ／ 各ノードの描画の完了を DOM で待つ ／ 既存の画面は `current` があれば全ノードを同じ描画で出す（「処理中」は `current` が無いときだけ）。画像の読み込みの完了までは待たない ／ `usePlayback` に渡す `shownKey` の作り方を変える ／ 高
+- [A] 判定と計算を純粋関数 `playback.ts`、時刻・タイマー・状態をフック `usePlayback.ts` に分ける ／ `PipelineEditor` に直書きする ／ `PipelineEditor` はすでに 398 行あり、判定を外部依存なしでテストするため（architecture.md の副作用の分離） ／ フックを `PipelineEditor` に戻す ／ 高
+- [A] 進む間隔は「前に進めた時刻（または再生を始めた時刻）から 1/fps 秒」とし、結果を待った時間を含める ／ 結果が出てから 1/fps 秒待つ ／ 応答が速いときは fps どおりに進み、遅いときは応答の速さで進む。FR-002 の「短くしない」を満たしつつ無駄に遅くしない。待つ間の点滅は FR-007（前の結果を残す）で解消する ／ `nextAdvanceDelayMs` ／ 高
+- [A] 再生中に `shownKey` が出ても、しきい値などの変更で `key` が変わったら新しい結果を待つ（古い結果で進めない） ／ 変更の前の結果で進める ／ 既存の「今の指定の結果だけを表示する」規則（`frame-preview.md` FR-006）に揃える ／ — ／ 高
+- [A] 再生のボタンは `FrameControl` に置く ／ 別のコンポーネント ／ 要件が「フレームの指定の欄」に置くとしており、最後のフレームの判定（`frameCount`）を同じ props で持てる ／ コンポーネントを分ける ／ 高
+- [B] 再生でも要求・応答（`POST /api/pipeline/run`）のまま作り、WebSocket の常時接続は採らない（ADR-0001 が「再生の機能で再検討する」とした論点を閉じる） ／ WebSocket でサーバーからフレームを押し出す ／ 1 フレームずつ結果を待ってから進む方式なら要求・応答で足り、バックエンドを変えない開始時の決定とも合う ／ ADR を起こして通信を置き換える ／ 高
+- [B] 問い合わせの失敗（FR-006）は、通信の失敗だけでなく `ApiError`（4xx・5xx）も含めて止める ／ 通信の失敗だけで止める ／ サーバーが結果を返せなかったフレームで進み続けると、どのフレームでも同じ失敗を繰り返す。止める側に倒す ／ `playbackOutcome` ／ 高
+- [B] 動画入力ノードの削除（`frameCount` が `undefined`）では、フックの描画中に `playing` を `false` に合わせる ／ effect で止める・何もしない ／ 状態の更新だけを描画中に行い、タイマーの解除は effect の後始末に任せる（描画中に副作用を起こさない）。削除の後に置き直して動画を選ぶと動画の切り替えでも止まるため画面からは見分けにくいが、見えない再生中の状態を残さない ／ フックの 1 行を消す ／ 高
+- [B] 前の結果を残す（FR-007）のは、「今のフレーム = 残したフレーム + 1」で、残した結果のグラフと今のグラフが同じで、今のフレームの結果がまだ出ていないときだけにする（解析の状態の変化は問わない）。今のフレームの結果が出たら消す ／ 再生中は常に残す ／ しきい値・接続を変えたときの表示は `frame-preview.md` FR-007・FR-010 のままとする要件の但し書きに合わせる。解析の変化はフレームが進むたびに起こりうる（処理済みの印）ので、問うと点滅が戻る。結果が出た後に残すと前のフレームへ戻って見える ／ `heldResults` の条件 ／ 高
+- [B] 待っている間に「停止」を押しても前の結果を残し、進めた先のフレームの結果が出たら替える ／ 停止したら「処理中」に替える ／ FR-007 は「そのフレームの結果が出るまで」前の結果を残すと書いており、停止はこの期間を終わらせる条件に入っていない。FR-004 の「そのときのフレームの結果を表示したまま」とも、結果が出た後は一致する。E2 はどちらでも通る ／ 停止のときに `held` を消す ／ 低（完成報告で知らせる）
+- [B] 待ちの間にしきい値を変えて元に戻すと、グラフが一致して前の結果がまた出る ／ グラフの変更の履歴を持つ ／ 出るのは正しい前のフレームの結果で、頻度も低い ／ `held` をグラフの変更で消す ／ 高
+
 ## レビューで確定した判断
+
+1 往復目（設計整合・ビジネス整合・テスト網羅・Codex。P0 1 件・P1 4 件・P2 14 件）:
+- テスト網羅 P0（E2・E3 の `expect.poll` は 1 回目で成功して 2 秒を確かめない）→ 人間と決めた `waitForRequest` の期限切れに替えた
+- ビジネス整合 P1（遅いフレームで結果が一瞬しか見えない）→ 要件の変更に当たるため止まって人間に確かめ、`playback.md` FR-007（前の結果を残す）を足した。U7 を追加し、上限は 10
+- 設計整合 P1-1（間隔の計算がフックの中）→ `nextAdvanceDelayMs` を `playback.ts` に移し、U1 で確かめる
+- 設計整合 P1-2（`shown` の要約が `PipelineEditor` に）→ `playbackOutcome` を `playback.ts` に置き、`isVideoOutput` を使う
+- テスト網羅 P1（U2 の期待値が判断ログと食い違う）→ U2 を「応答前は進まない」「すぐ応答したときの 1/fps の両側」「飛ばさない」に書き直した
+- Codex P1（FR-005 の止めない側がしきい値だけ）→ 代表とした理由を 5 に書いた（停止を呼ぶ箇所が 2 つだけで、他の変化は `key` の同じ道を通る）
+- P2 で反映したもの:
+  - `isLastFrame` の共有
+  - `frameCount` が無いときの止め方を決めた
+  - `usePlayback.ts` の役割をコメントに書く
+  - ADR-0001 の WebSocket の論点を閉じた（判断ログ [B]）
+  - effect の依存をプリミティブにした
+  - E2・E3 で区間に合った検出数を確かめる
+  - 概要に問い合わせの失敗を足した
+  - 4xx の扱いを判断ログに書いた
+  - E3 で入れる前に「停止」を確かめる
+  - E2 のポーリング間隔
+  - E1 の期限
+  - U1 から重複と -1 を外した
+  - 偽のタイマーの始め方
+- P2 で見送ったもの: E1 で途中の番号の並びを記録する（ポーリングで取りこぼすため U2 で守る）
+
+2 往復目（テスト網羅・ビジネス整合。P0 0 件・P1 3 件・P2 6 件。往復の上限 2 回に達し、P0 なしで打ち切る）:
+- ビジネス整合 P1-1（結果を出した後に `key` が変わると前のフレームへ戻る）→ `held` にフレーム番号を持たせ、「今のフレーム = 残したフレーム + 1」を条件に足した。今のフレームの結果が出たら消す
+- ビジネス整合 P1-2・テスト網羅 P1-1 の穴 1（但し書きのテストが無い）→ U6 に「しきい値を変えた直後は『処理中』」を足した
+- テスト網羅 P1-1 の穴 2（U7 の対照が空の `held` から始まる）→ 前の結果を残している状態から番号を入れる対照に替えた
+- P2 で反映したもの:
+  - U7 で動画入力ノードも確かめる
+  - U1 の正の側を fps 25 にした
+  - U1 から U2 と重なる 99・100 を外した
+  - 期限切れを `TimeoutError` に絞り、spec にコメントを書く
+  - 値を戻したときの扱いを判断ログに書いた
+- 要確認（待っている間の「停止」）→ FR-007 の文面どおり前の結果を残すと決め、判断ログ [B] に自信「低」で書いた
