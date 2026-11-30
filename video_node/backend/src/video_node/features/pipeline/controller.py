@@ -12,7 +12,7 @@ from fastapi.responses import JSONResponse
 from video_node.features.analysis.dependencies import get_lookup
 from video_node.features.analysis.frame_lookup import LookupDetections
 from video_node.features.pipeline import service
-from video_node.features.pipeline.execution import ReadFrame, TrackFrame
+from video_node.features.pipeline.execution import ReadFrame
 from video_node.features.pipeline.node_types import NODE_TYPES, NodeType
 from video_node.features.pipeline.request_models import (
     GraphErrorItem,
@@ -21,6 +21,7 @@ from video_node.features.pipeline.request_models import (
     RunResponse,
 )
 from video_node.features.tracking.dependencies import get_track_frame
+from video_node.features.tracking.tracks import TrackFrame
 
 router = APIRouter()
 

@@ -16,10 +16,13 @@ type Props = {
   alt: string
 }
 
-const LABEL_FONT_SIZE = 14
+// 文字の大きさは画像の幅に対する割合（SVG はプレビュー画像の座標系で、ノードの幅に縮めて表示されるため、
+// 固定の値だと縮めたときに読めなくなる）
+const LABEL_FONT_RATIO = 1 / 20
 
 export function DetectionOverlay({ image, source, boxes, labels, imageTestId, boxTestId, labelTestId, alt }: Props) {
   const preview = { width: image.width, height: image.height }
+  const labelFontSize = image.width * LABEL_FONT_RATIO
   return (
     <div style={{ position: 'relative', lineHeight: 0 }}>
       <img
@@ -54,11 +57,13 @@ export function DetectionOverlay({ image, source, boxes, labels, imageTestId, bo
                 <text
                   data-testid={labelTestId}
                   x={rect.x + 2}
-                  y={rect.y + LABEL_FONT_SIZE}
-                  fontSize={LABEL_FONT_SIZE}
+                  y={rect.y + labelFontSize}
+                  fontSize={labelFontSize}
+                  fontWeight="bold"
                   fill="#ffeb3b"
                   stroke="#000"
-                  strokeWidth={0.5}
+                  strokeWidth={labelFontSize / 8}
+                  paintOrder="stroke"
                 >
                   {label}
                 </text>

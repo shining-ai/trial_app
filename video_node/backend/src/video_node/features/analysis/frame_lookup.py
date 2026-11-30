@@ -44,13 +44,17 @@ class RunningFrames:
 
 @dataclass(frozen=True)
 class SavedSequence:
-    """追跡に渡す保存済みの列。key は保存ファイルの識別で、保存が置き換われば変わる。"""
+    """追跡に渡す保存済みの列。key は保存ファイルの識別で、保存が置き換われば変わる。
+
+    key の型を store の `StoreKey` にしないのは、純粋な規則のこのモジュールを
+    I/O 層に依存させないため。
+    """
 
     key: Hashable
     saved: SavedFrames
 
 
-# 動画名とフレーム番号から、保存済みの列か追跡できない理由の code を返す関数（pipeline が使う）
+# 動画名とフレーム番号から、保存済みの列か追跡できない理由の code を返す関数（tracking が使う）
 LookupSequence = Callable[[str, int], SavedSequence | str]
 
 

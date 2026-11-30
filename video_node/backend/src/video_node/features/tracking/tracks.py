@@ -1,5 +1,6 @@
 """追跡の結果（追跡 ID の付いた枠）。"""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 
 
@@ -13,3 +14,8 @@ class Track:
     box: tuple[float, float, float, float]
     track_id: int
     confidence: float
+
+
+# 動画名・フレーム番号・上流の人物検出のしきい値から、追跡の結果か結果が無い理由の code を返す関数。
+# 提供するのは tracking（`dependencies.get_track_frame`）、使うのは pipeline の実行
+TrackFrame = Callable[[str, int, float], list[Track] | str]

@@ -10,6 +10,7 @@ torch を読まない）。
 """
 
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -55,11 +56,14 @@ class _DetectionBatch:
 
 def _new_tracker() -> Any:
     """既定の設定で新しい tracker を作る。ID は tracker ごとに 1 から振られる。"""
+    import ultralytics
     from ultralytics.trackers.byte_tracker import BYTETracker
     from ultralytics.utils import YAML, IterableSimpleNamespace
-    from ultralytics.utils.checks import check_yaml
 
-    args = IterableSimpleNamespace(**YAML.load(check_yaml("bytetrack.yaml")))
+    # 同梱の設定を絶対パスで読む
+    # （`check_yaml` は作業ディレクトリに同名のファイルがあればそちらを使う）
+    config = Path(ultralytics.__file__).parent / "cfg" / "trackers" / "bytetrack.yaml"
+    args = IterableSimpleNamespace(**YAML.load(config))
     return BYTETracker(args)
 
 
@@ -73,13 +77,21 @@ def track_sequence(frames: Sequence[Sequence[Detection]]) -> list[list[Track]]:
     results: list[list[Track]] = []
     for detections in frames:
         rows = tracker.update(_DetectionBatch.from_detections(detections))
-        tracks = [
-            Track(
-                box=detections[int(row[_INDEX_COLUMN])].box,
-                track_id=int(row[_TRACK_ID_COLUMN]),
-                confidence=detections[int(row[_INDEX_COLUMN])].confidence,
-            )
-            for row in rows
-        ]
+        tracks = [_to_track(row, detections) for row in rows]
         results.append(sorted(tracks, key=lambda track: track.track_id))
     return results
+
+
+def _to_track(row: np.ndarray, detections: Sequence[Detection]) -> Track:
+    """出力の 1 行を、対応づいた入力の検出の box・confidence を持つ Track にする。
+
+    idx（そのフレームに渡した検出の中での番号）の意味は Ultralytics 8.4 系の実装に依る。
+    範囲を外れたら版の違いを疑い、別人の枠を黙って返さずに止める。
+    """
+    index = int(row[_INDEX_COLUMN])
+    if not 0 <= index < len(detections):
+        raise ValueError(f"track index {index} is out of {len(detections)} detections")
+    detection = detections[index]
+    return Track(
+        box=detection.box, track_id=int(row[_TRACK_ID_COLUMN]), confidence=detection.confidence
+    )

@@ -15,7 +15,6 @@ from video_node.features.pipeline.execution import (
     NodeResult,
     ReadFrame,
     TrackedFrame,
-    TrackFrame,
     execute_graph,
 )
 from video_node.features.pipeline.graph_validation import GraphError, validate_graph
@@ -34,6 +33,7 @@ from video_node.features.pipeline.request_models import (
     TrackItem,
     VideoInputOutput,
 )
+from video_node.features.tracking.tracks import TrackFrame
 from video_node.features.videos import service as videos_service
 from video_node.lib.logging import log_event, reset_log_context, set_log_context
 

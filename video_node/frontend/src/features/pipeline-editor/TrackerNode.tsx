@@ -2,20 +2,18 @@
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react'
 import { DetectionOverlay } from './DetectionOverlay'
 import { inputMissingMessage, nodeStateMessage } from './errorMessages'
-import type { ImageOutput, NodeRunState, NodeTypeDefinition, ParamValue } from './pipeline.types'
+import type { ImageOutput, NodeRunState, NodeTypeDefinition } from './pipeline.types'
 import { isTrackerOutput } from './pipelineGraph'
 import type { Size } from './scaleBox'
 
 export type TrackerNodeData = {
   definition: NodeTypeDefinition
-  params: Record<string, ParamValue>
   state: NodeRunState | undefined
   processing: boolean
   // 実行していないときに入力が未接続であることを知らせるか
   inputMissing: boolean
   // 上流をたどった動画入力ノードの画像と元動画のサイズ。まだ無ければ null
   preview: { image: ImageOutput; source: Size } | null
-  onParamChange: (nodeId: string, paramId: string, value: ParamValue) => void
 }
 
 export function TrackerNode({ data }: NodeProps<Node<TrackerNodeData>>) {

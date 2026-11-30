@@ -1,6 +1,7 @@
 """解析の FastAPI の依存（runner と、pipeline・tracking が使う検出の引き出し）の置き場所。
 
-analysis と pipeline の controller はここから依存を取る（受け口どうしで import しない）。
+analysis と pipeline の controller、tracking の依存はここから依存を取る
+（受け口どうしで import しない）。
 runner はアプリに 1 つで、最初に使われたときに作って `app.state` に載せる
 （環境変数を読むのは使われたときだけにし、`create_app` を設定なしで呼べるようにする）。
 """

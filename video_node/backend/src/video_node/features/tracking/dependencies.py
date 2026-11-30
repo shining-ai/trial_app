@@ -6,7 +6,6 @@
 
 import functools
 import threading
-from collections.abc import Callable
 from typing import Annotated
 
 from fastapi import Depends, Request
@@ -15,7 +14,7 @@ from video_node.features.analysis.dependencies import get_lookup_sequence
 from video_node.features.analysis.frame_lookup import LookupSequence
 from video_node.features.tracking import service
 from video_node.features.tracking.track_cache import TrackCache
-from video_node.features.tracking.tracks import Track
+from video_node.features.tracking.tracks import TrackFrame
 
 _create_lock = threading.Lock()
 
@@ -34,10 +33,9 @@ def get_track_cache(request: Request) -> TrackCache:
 def get_track_frame(
     cache: Annotated[TrackCache, Depends(get_track_cache)],
     lookup_sequence: Annotated[LookupSequence, Depends(get_lookup_sequence)],
-) -> Callable[[str, int, float], list[Track] | str]:
+) -> TrackFrame:
     """pipeline に渡す追跡の結果の引き出し。
 
-    記憶と保存済みの列の引き出しを `service.track_frame` に束ねる。返す関数の形は pipeline の
-    `TrackFrame`（動画名・フレーム番号・しきい値 → 追跡の結果か code）。
+    記憶と保存済みの列の引き出しを `service.track_frame` に束ねる。
     """
     return functools.partial(service.track_frame, cache, lookup_sequence)

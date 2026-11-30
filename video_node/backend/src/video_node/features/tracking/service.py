@@ -7,8 +7,9 @@
 """
 
 import time
+from collections.abc import Sequence
 
-from video_node.features.analysis.detections import filter_by_threshold
+from video_node.features.analysis.detections import Detection, filter_by_threshold
 from video_node.features.analysis.frame_lookup import LookupSequence
 from video_node.features.tracking.byte_tracker import track_sequence
 from video_node.features.tracking.track_cache import TrackCache
@@ -17,6 +18,8 @@ from video_node.lib.logging import log_event
 
 # これより長くかかった追跡の計算だけを info に記録する（logging.md ルール 5）
 SLOW_COMPUTE_MS = 1000
+# 記憶のキーに使うしきい値の桁。検証が許す刻みのずれ（1e-9 未満）で別のキーにならないよう丸める
+THRESHOLD_KEY_DIGITS = 6
 
 
 def track_frame(
@@ -31,15 +34,25 @@ def track_frame(
     if isinstance(found, str):
         return found
     saved = found.saved
-    key = (found.key, threshold)
+    # 範囲もキーに入れる（保存ファイルの識別と中身がずれても、別の長さの結果を引かない）
+    key = (found.key, saved.start, saved.end, round(threshold, THRESHOLD_KEY_DIGITS))
     tracked = cache.get(key)
     if tracked is None:
-        started = time.perf_counter()
-        tracked = track_sequence(
-            [filter_by_threshold(detections, threshold) for detections in saved.frames]
-        )
-        ms = round((time.perf_counter() - started) * 1000)
-        if ms > SLOW_COMPUTE_MS:
-            log_event("tracking.compute", ms=ms, frameCount=len(saved.frames), video=video)
-        cache.put(key, tracked)
+        # 計算は同時に 1 本だけ（しきい値を続けて動かしたとき、範囲全体の計算が並んでメモリと CPU を
+        # 食い合わないようにする）。待っていた要求は、先の計算が記憶に入れた結果を使う
+        with cache.compute_lock:
+            tracked = cache.get(key)
+            if tracked is None:
+                tracked = _compute(saved.frames, threshold, video)
+                cache.put(key, tracked)
     return tracked[frame_index - saved.start]
+
+
+def _compute(frames: Sequence[list[Detection]], threshold: float, video: str) -> list[list[Track]]:
+    """範囲の全フレームをしきい値で絞ってから先頭から順に追跡する。遅かったときだけ記録する。"""
+    started = time.perf_counter()
+    tracked = track_sequence([filter_by_threshold(detections, threshold) for detections in frames])
+    ms = round((time.perf_counter() - started) * 1000)
+    if ms > SLOW_COMPUTE_MS:
+        log_event("tracking.compute", ms=ms, frameCount=len(frames), video=video)
+    return tracked

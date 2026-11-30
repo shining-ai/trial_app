@@ -1,9 +1,10 @@
-"""解析の公開関数（状態の取得・開始・中断・フレームの検出の引き出し）。
+"""解析の公開関数（状態の取得・開始・中断・フレームの検出の引き出し・追跡に使う列の引き出し）。
 
-runner（とその store）は引数で受け取る。4 つとも動画の説明（一覧との完全一致の照合を含む）を取り、
+runner（とその store）は引数で受け取る。どれも動画の説明（一覧との完全一致の照合を含む）を取り、
 照合済みの名前と署名だけを store に渡す（パストラバーサルを防ぐ）。例外は cancel の止める合図で、
 走っている解析の名前との完全一致でしか効かないため、照合の前に出す。
-pipeline はこのうち `lookup` だけを使う（`dependencies.get_lookup` 経由）。
+pipeline は `lookup` を（`dependencies.get_lookup` 経由）、tracking は `lookup_sequence` を
+（`dependencies.get_lookup_sequence` 経由）使う。
 """
 
 from dataclasses import dataclass
@@ -112,6 +113,8 @@ def lookup(runner: AnalysisRunner, video: str, frame_index: int) -> list[Detecti
 def lookup_sequence(runner: AnalysisRunner, video: str, frame_index: int) -> SavedSequence | str:
     """追跡に使う保存済みの列（保存ファイルの識別つき）か、追跡できない理由の code を返す。"""
     description = runner.describe_video(video)
+    # 走っている解析を先に読む（`lookup` と同じ理由）。逆の順だと、解析が完了する瞬間に
+    # 古い保存済みの列を読んだ後で走っている状態が消え、「解析中」の代わりに古い列で追跡してしまう
     running = runner.running_frames(description.name)
     loaded = _current_saved_with_key(runner, description)
     if loaded is None:

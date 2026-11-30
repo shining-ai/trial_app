@@ -26,7 +26,7 @@ from video_node.features.pipeline.node_types import (
     VIDEO_PARAM_ID,
 )
 from video_node.features.pipeline.request_models import Graph, GraphEdge, GraphNode, NodeStatus
-from video_node.features.tracking.tracks import Track
+from video_node.features.tracking.tracks import Track, TrackFrame
 from video_node.lib.errors import DomainError
 from video_node.lib.logging import reset_log_context, set_log_context
 
@@ -65,8 +65,6 @@ class NodeResult:
 
 
 ReadFrame = Callable[[str, int], FrameData]
-# 動画名・フレーム番号・上流の人物検出のしきい値から、追跡の結果か結果が無い理由の code を返す関数
-TrackFrame = Callable[[str, int, float], list[Track] | str]
 
 
 def execute_graph(

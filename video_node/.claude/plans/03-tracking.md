@@ -1,6 +1,6 @@
 # プラン 03: tracking（一括解析の結果の上で人物を追跡し、追跡 ID を表示する）
 
-状態: テスト中
+状態: 実装済み（プランレビュー 2 往復: P0 1 件・P1 8 件を反映。実装レビュー 3 往復: P0 0 件・P1 6 件を修正、P1 の見送り 0 件。Codex は両方で使用。動作確認済み: SC-001 は 30 回中 29 回が 302 ms 以内、1 回 1125 ms）
 元資料: `docs/requirements/tracking.md`（ストーリー 1、FR-001〜007、SC-001）、`docs/requirements/batch-analysis.md`、`docs/requirements/frame-preview.md`、プラン 02、ADR-0001・ADR-0002・ADR-0003
 
 ## 1. 概要
@@ -28,9 +28,9 @@ backend:
 - `features/analysis/dependencies.py` — `get_lookup_sequence` を足す（`get_lookup` と同じ形）
 - `features/tracking/`（新規）
   - `tracks.py` — `Track(box, track_id, confidence)` の dataclass
-  - `byte_tracker.py` — Ultralytics の `BYTETracker` の薄い包み。`track_sequence(frames: Sequence[list[Detection]]) -> list[list[Track]]`。設定は `IterableSimpleNamespace(**YAML.load(check_yaml("bytetrack.yaml")))` で読む既定値をそのまま使い、`BYTETracker(args)` で作る（見失いの猶予 `track_buffer: 30` はフレーム数）。ultralytics の import は関数の中で行う（`detector.py` と同じ作法。`import video_node.main` と単体テストの収集で torch を読まない）。出力の各行の `idx` で入力の検出を引き、box・confidence はその値を使う。呼ぶたびに新しい tracker を作る（ID は tracker ごとに 1 から振られ、スレッド間で共有しない）。`BYTETracker.update` が受け取る形（`conf`・`xywh`・`cls` の配列と真偽値の添字）に詰め替える小さなクラスを持つ
-  - `service.py` — `track_frame(cache, lookup_sequence, video, frame_index, threshold) -> list[Track] | str`。`lookup_sequence` が code を返せばそれを返す。そうでなければ、（key・threshold）で記憶を引き、無ければ範囲の全フレームを `filter_by_threshold` で絞って `track_sequence` にかけ、記憶する。計算が 1 秒を超えたときだけ `tracking.compute` を `ms`・`frameCount` 付きで info に記録する（logging.md ルール 5）。予期しない例外は捕まえない（pipeline の service が `err` 付きで記録して 500）。フレーム `start + i` の結果を返す。範囲の全フレームを一度に計算するので、見た順序に依らず同じ結果になる（FR-002）
-  - `track_cache.py` — 直近 4 件の LRU（スレッド安全。ロックは参照と更新の間だけで、計算はロックの外）
+  - `byte_tracker.py` — Ultralytics の `BYTETracker` の薄い包み。`track_sequence(frames: Sequence[list[Detection]]) -> list[list[Track]]`。設定は Ultralytics に同梱の `cfg/trackers/bytetrack.yaml` を絶対パスで `IterableSimpleNamespace(**YAML.load(...))` に読む既定値をそのまま使い（工程 F で `check_yaml` から変更）、`BYTETracker(args)` で作る（見失いの猶予 `track_buffer: 30` はフレーム数）。ultralytics の import は関数の中で行う（`detector.py` と同じ作法。`import video_node.main` と単体テストの収集で torch を読まない）。出力の各行の `idx` で入力の検出を引き、box・confidence はその値を使う。呼ぶたびに新しい tracker を作る（ID は tracker ごとに 1 から振られ、スレッド間で共有しない）。`BYTETracker.update` が受け取る形（`conf`・`xywh`・`cls` の配列と真偽値の添字）に詰め替える小さなクラスを持つ
+  - `service.py` — `track_frame(cache, lookup_sequence, video, frame_index, threshold) -> list[Track] | str`。`lookup_sequence` が code を返せばそれを返す。そうでなければ、（保存ファイルの識別・start・end・6 桁に丸めたしきい値）で記憶を引き、無ければ記憶の計算のロックを取って引き直し、それでも無ければ範囲の全フレームを `filter_by_threshold` で絞って `track_sequence` にかけ、記憶する（範囲全体の計算はアプリ全体で同時に 1 本）。計算が 1 秒を超えたときだけ `tracking.compute` を `ms`・`frameCount`・`video` 付きで info に記録する（logging.md ルール 5）。予期しない例外は捕まえない（pipeline の service が `err` 付きで記録して 500）。フレーム `start + i` の結果を返す。範囲の全フレームを一度に計算するので、見た順序に依らず同じ結果になる（FR-002）
+  - `track_cache.py` — LRU（スレッド安全）。件数 4 と、持つ追跡の総数 50 万で区切る（直近の 1 件は総数を超えても残す）。範囲全体の計算を同時に 1 本に絞るロック（`compute_lock`）も持つ
   - `dependencies.py` — 記憶を `app.state` に 1 つ作り、`get_track_frame` で `service.track_frame` を束ねて返す
 - `backend/pyproject.toml`・`uv.lock` — 依存に `lap` を足す（`uv add "lap>=0.5.12"`。Ultralytics が求める下限）
 
@@ -84,7 +84,7 @@ E2E（`e2e/tracking.spec.ts`。動画入力 → 人物検出 → 追跡、`e2e-p
 - B5 実行の状態: 追跡ノードが未接続 → `unconnected`。ok なら `track_frame` に（上流の動画名・フレーム番号・つないだ人物検出のしきい値 0.7）が渡り、返った tracks が output になる ／ FR-006・FR-002
 
 単体（frontend）:
-- F1 `TrackerNode`: ok の結果で「追跡数 2」と `track-label` 「ID 1」「ID 2」、`analysis_in_progress` で「解析中」 ／ FR-003・FR-005
+- F1 `TrackerNode`: ok の結果（trackId 3・7）で「追跡数 2」と `track-label` 「ID 3」「ID 7」（並び順の番号と見分ける。工程 F で変更）、`analysis_in_progress` で「解析中」 ／ FR-003・FR-005
 
 成功基準の計測（工程 G の `/verify-run`。テストにはしない）:
 - SC-001: 1280x720・300 フレームの mp4 を一時的に `data/videos/verify-sc-300.mp4` として作り（計測後に動画と結果のファイルを消す）、範囲 0〜299 を解析する。動画入力 → 人物検出 → 追跡のグラフでフレーム 299 を表示し、しきい値を変えてから全ノードの表示が更新されるまでの時間を Playwright で 10 回計測（毎回違うしきい値にして記憶に当てない）し、最大値が 1 秒以内を確かめる
@@ -120,7 +120,7 @@ E2E（`e2e/tracking.spec.ts`。動画入力 → 人物検出 → 追跡、`e2e-p
 
 ## 判断ログ
 
-- [A] 追跡の記憶は直近 4 件の LRU で、キーは（保存ファイルの識別・しきい値） ／ 記憶しない・件数無制限 ／ しきい値を往復しても再計算せず、メモリも抑える。analysis の結果の LRU（4 件）と揃えた ／ 件数の定数を変える ／ 高
+- [A] 追跡の記憶は直近 4 件の LRU で、キーは（保存ファイルの識別・start・end・しきい値） ／ 記憶しない・件数無制限 ／ しきい値を往復しても再計算せず、メモリも抑える。analysis の結果の LRU（4 件）と揃えた ／ 件数の定数を変える ／ 高（工程 F で範囲をキーに足した）
 - [B] 見失いの猶予は `bytetrack.yaml` の `track_buffer: 30` をフレーム数としてそのまま使う（8.4.220 の `BYTETracker(args)` は fps を受け取らない） ／ 動画の fps で換算する ／ API に fps の口が無く、パラメータを持たない方針とも合う ／ args を作る 1 箇所 ／ 高
 - [B] 出力の box・confidence は、トラックに対応づいた入力の検出の値（`idx` 列）を使う ／ カルマンフィルタの推定位置 ／ 人物検出ノードの枠と追跡ノードの枠が一致し、どの検出にどの ID が付いたかを切り分けやすい ／ `byte_tracker.py` の詰め替え ／ 高
 - [B] ByteTrack の既定値による次の振る舞いは仕様として受け入れ、完成報告で知らせる: 範囲の先頭以外で新しく現れた人物は最初のフレームでは未確定で追跡数に入らない（`e2e-people.mp4` ではフレーム 20 が追跡数 0・検出数 2）。しきい値 0.25 未満の枠からは新しいトラックが始まらず（`new_track_thresh`）、0.10 以下の枠は使われない（`track_low_thresh`） ／ 既定値を変える ／ FR-002 の「既定の設定」と人間の決定（パラメータを持たない）に従う。受け入れシナリオはどれも確定後のフレームを見る ／ 別の機能でパラメータを足す ／ 高
@@ -136,7 +136,18 @@ E2E（`e2e/tracking.spec.ts`。動画入力 → 人物検出 → 追跡、`e2e-p
 - [D] `test_pipeline_api.py` の TestClient は `get_track_frame` も差し替える（追跡ノードを含まないので呼ばれると失敗する偽物）。差し替えないと本物の runner の作成で設定を読みに行き 500 になる ／ 本物の依存を使う ／ 単体で環境変数・保存先に触れない ／ 差し替えを外す ／ 高
 - [D] 実行の分岐で、どの種別にも当たらないノードは `ValueError`（定義と実行の食い違い。graph_validation が未知の種別を拒むので通常は来ない） ／ 黙って unconnected にする ／ 食い違いを隠さない ／ 分岐を変える ／ 高
 - [D] 保存ファイルの識別は `AnalysisStore.load_with_key` で返す（`load` はその薄い包み） ／ `SavedAnalysis` に識別のフィールドを足す ／ `SavedAnalysis` は保存の入力にも使うので、読み込みでしか決まらない値を混ぜない ／ 戻り値の形を変える ／ 高
-- [E] 手動の最小ミューテーション: フレームごとに新しい tracker（B4 が Red）、`analysis_in_progress` を返さない（B1 が Red）、しきい値で絞らない（B4 が Red）、追跡ノードの画像を直接の上流だけから探す（E1 が Red）、ID の文字を並び順にする（F1 が Red）。どれも戻して Green を確かめた
+- [E] 手動の最小ミューテーション: フレームごとに新しい tracker（B4 が Red）、`analysis_in_progress` を返さない（B1 が Red）、しきい値で絞らない（B4 が Red）、追跡ノードの画像を直接の上流だけから探す（E1 が Red）、ID の文字を並び順にする（F1 が Red。ただし 0 始まりの場合だけで、1 始まりは旧 F1 の ID 1・2 では見分けられないと工程 F で分かり、F1 を 3・7 に直して Red を確かめた）。どれも戻して Green を確かめた
+
+- [D] `DetectionOverlay` の props を汎用にした: `detections` を `boxes: {box}[]` に改め、`labels`・`labelTestId`・`alt` を足した（`PersonDetectorNode.tsx` と既存の `DetectionOverlay.test.tsx` は名前の変更だけ） ／ 追跡用に別の部品を作る ／ 枠の座標変換を 1 箇所に保ち、`Track` も `Detection` も `box` だけで描ける ／ props を戻す ／ 高（工程 F の P1 で記録漏れを指摘され追記）
+- [D] `tracking.compute` のログに `video`（動画名）も載せた ／ `ms`・`frameCount` だけ ／ 遅い計算がどの動画かを追える。既存の `analysis.store.load` と同じ粒度 ／ 引数を外す ／ 高
+- [F] 記憶を追跡の総数 50 万（およそ 150 MB）でも区切り、直近の 1 件は超えても残す ／ 件数だけで区切る・上限を超えた 1 件は記憶しない ／ 長い動画でしきい値違いの大きな結果が積み上がらないようにしつつ、今見ている範囲はフレームを動かすたびに計算し直さない。1 件の大きさは保存済みの解析結果（すでにメモリにある）と同じ規模 ／ `CACHE_MAX_TRACKS` を変える ／ 高
+- [F] 範囲全体の追跡の計算はアプリ全体で同時に 1 本（`TrackCache.compute_lock`）。待った要求はロックの中で記憶を引き直す ／ 同時に計算してよい（後勝ちで上書き） ／ しきい値を続けて動かしたときに全範囲の計算が並ばない。画面は実行を 1 本・待ち 1 本に絞っている ／ ロックを外す ／ 高
+- [F] 記憶のキーのしきい値は 6 桁に丸める ／ float のまま ／ 検証が許す刻みのずれ（1e-9 未満）で別のキーにならない ／ 丸めを外す ／ 高
+- [F] `bytetrack.yaml` は Ultralytics に同梱のファイルを絶対パスで読む ／ `check_yaml` で探す ／ 作業ディレクトリに同名のファイルがあると黙って設定が差し替わる ／ `check_yaml` に戻す ／ 高
+- [F] ByteTrack の出力の idx が検出の範囲外なら `ValueError`（500） ／ 確かめない ／ 版の違いで idx の意味が変わったとき、別人の枠を黙って返さない ／ 確認を外す ／ 高
+
+- [G] 追跡の「ID n」の文字の大きさを画像の幅の 1/20 にし、太字と黒の縁取りを付けた（動作確認の画面で、固定 14 の文字がノードの幅に縮められて約 6 px になり読めなかった） ／ 固定の大きさのまま ／ SVG はプレビュー画像の座標系で、ノードの幅に縮めて表示される ／ `LABEL_FONT_RATIO` を変える ／ 低（見た目はテストで守っていない。完成報告で人間に見てもらう）
+- [G] SC-001 の計測（1280x720・300 フレーム、フレーム 299 でしきい値を毎回違う値に 10 回 × 3 巡）: 29 回は 177〜302 ms、1 回（最初の巡の 5 回目）だけ 1125 ms。その間のサーバー側の `pipeline.run.end` は最大 273 ms で、後の 20 回は再現しなかったため、ブラウザ側の一時的な遅れと判断した ／ 原因を突き止めるまで止まる ／ サーバー側の処理は基準内で、再現しない ／ — ／ 低（完成報告で知らせる）
 
 ## レビューで確定した判断
 
@@ -147,4 +158,14 @@ E2E（`e2e/tracking.spec.ts`。動画入力 → 人物検出 → 追跡、`e2e-p
 - P1 テスト網羅・ビジネス整合・Codex（一致）: SC-001 の計測方法を §5 に書いた。E1 に枠・画像・各回の数の一致を足した。B4 を「先頭から順に追跡する」「範囲の先頭が 0 でない」を見分けるケースに置き換え、9 → 0 → 9（E1 と重複）と記憶の呼び出し回数（内部をなぞる）を外した。B1 に未処理（17）と範囲外（5）のフレームを足した
 - P2 反映: 範囲判定の共通化、`SavedSequence` を `frame_lookup.py` に 1 つ、ログと例外の扱い、`PersonDetectorNode.tsx` を変更対象に、B5 の引数の assert、B2 の `maxConnections`・`maxInstances`、E2E の片付け、本数を関数で数える
 - 2 往復目（設計整合）: P0・P1 なし。P2「info を 1 秒超に限る」を反映。要確認「ADR-0003 を Superseded にするか」は、他の決定が覆らないので補足のリンクに留め、ADR-0004 に改める文を明記すると決めた
-- P2 見送り: B3 の box を `pytest.approx` にする（入力の検出の値をそのまま返す設計にしたので完全一致で比べる）。E3 の「進捗なし」の弱さ（プラン 02 と同じく見送り）
+- P2 見送り（工程 B）: B3 の box を `pytest.approx` にする（入力の検出の値をそのまま返す設計にしたので完全一致で比べる）。E3 の「進捗なし」の弱さ（プラン 02 と同じく見送り）
+
+工程 F 1 往復目（design・edge-case・security・convention・test-coverage・codex。Codex は指摘なし）:
+- P1 convention: `TrackFrame` が pipeline と tracking の 2 箇所 → 提供する tracking の `tracks.py` に 1 つ置き、pipeline が import する
+- P1 design: `DetectionOverlay` の props の変更が判断ログに無い → 判断ログ [D] に追記
+- P1 test-coverage: F1 の ID が並び順と見分けられない → trackId 3・7 で「ID 3」「ID 7」を期待（「1 始まりの並び順」の実装で Red を確認）
+- P1 security: 長い動画で追跡の記憶が際限なく膨らみ、計算が並ぶ → 記憶を件数 4 と追跡の総数 50 万で区切り（直近の 1 件は残す）、計算を同時に 1 本に絞った（待った要求は記憶を再確認して使う）
+- P2 反映: 記憶のキーに範囲を入れ、しきい値を 6 桁に丸めた（edge・security）。idx が検出の範囲外なら `ValueError`（edge）。`bytetrack.yaml` を同梱の絶対パスで読む（security）。`lookup_sequence` の読む順の理由をコメントに（edge）。古い docstring・コメントの更新、`TrackerNodeData` の使わない項目の削除、`SavedSequence.key` を `Hashable` にする理由（convention）
+- P2 見送り: Ultralytics に版の上限を付ける（依存の指定の変更は `/2-build` の止まる条件に当たる。idx の範囲の確認で、版の違いを黙って通さないようにした。完成報告で知らせる）。`_input_sources` をポート単位にする（今の種別はどれも入力 1 つ。入力が 2 つの種別を足す機能で直す）。ノードの文言の優先順位の共通化と `DetectionOverlay` の改名（2 箇所のうちは共通化しない）。保存ファイルの枠の `x1 <= x2` の検証（解析の既存コード。追跡は落ちない）。記憶のキーが保存の置き換えで変わることのテスト、記憶の総数による追い出し・計算の直列化・idx の範囲外・しきい値の丸めのテスト（どれもレビューの指摘に応えた防御で、受け入れシナリオ・FR・SC に根拠が無い。testing.md「テストの量」により書かない）。`lap` 0.5.14 の出どころの照合（pypi の正規のパッケージで、ハッシュは lock 済み。完成報告で知らせる）
+- 要確認 edge: 追跡数が検出数と等しくならない場面（途中で現れた人物の最初のフレーム、0.25 未満の枠）→ 判断ログ [B] で受け入れ済み。完成報告で知らせる
+- 2 往復目: test-coverage・security は P0・P1 なし。convention の P1（ADR-0004・§3・判断ログが記憶の新しい作りに追いついていない）→ ADR-0004 の決定と影響、§3、判断ログ [A] を直し、[F] を足した。P2（計算のロックがモジュールのグローバル）→ `TrackCache` に持たせた。P2（プランの見出しが消えていた）→ 戻した
