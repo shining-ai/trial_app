@@ -504,3 +504,217 @@ describe('PipelineEditor 解析の状態', () => {
   })
 })
 
+
+// プラン 04 の 5 章 U2〜U7（playback.md FR-002・FR-005・FR-006・FR-007）
+describe('PipelineEditor 再生', () => {
+  type Call = { request: RunRequest; reply: ReturnType<typeof deferred<RunResponse>> }
+  // run が呼ばれるたびに保留の応答を作り、テストが順に返す
+  let calls: Call[]
+
+  beforeEach(() => {
+    calls = []
+    runPipeline.mockImplementation((request) => {
+      const reply = deferred<RunResponse>()
+      calls.push({ request, reply })
+      return reply.promise
+    })
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  const frames = () => calls.map((call) => call.request.frameIndex)
+  const lastCall = () => calls[calls.length - 1]
+  const toggle = () => screen.getByTestId('playback-toggle')
+
+  // 30 フレーム・fps 10 の動画の応答（1 フレームの時間は 100 ms）
+  function response(detections: Detection[] = []): RunResponse {
+    const base = okResponse(30, detections)
+    const video = base.nodes.v
+    return {
+      ...base,
+      nodes: {
+        ...base.nodes,
+        v: { ...video, output: { image: { jpegBase64: 'AAAA', width: 640, height: 360 }, source: { width: 1280, height: 720, frameCount: 30, fps: 10 } } },
+      },
+    }
+  }
+
+  async function respond(call: Call, value: RunResponse) {
+    await act(async () => {
+      call.reply.resolve(value)
+    })
+  }
+
+  async function advance(ms: number) {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ms)
+    })
+  }
+
+  function setFrame(frame: number) {
+    fireEvent.change(screen.getByTestId('frame-input'), { target: { value: String(frame) } })
+  }
+
+  // フレーム 0 の結果を出してから frame を指定し（その応答はまだ返さない）、偽のタイマーを始める。
+  // 画面の準備（findBy・waitFor）は本物のタイマーで済ませ、以降は時計を advance で進める
+  async function prepare(frame: number) {
+    renderEditor()
+    await selectVideo('a.mp4')
+    await respond(calls[0], response())
+    await screen.findByTestId('frame-input')
+    setFrame(frame)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+  }
+
+  // フレーム 3 で再生を始め、フレーム 3 の応答を返して、フレーム 4 の実行が始まった状態にする
+  async function playUntilFrame4Requested(frame3: RunResponse = response()) {
+    await prepare(3)
+    fireEvent.click(toggle())
+    await respond(lastCall(), frame3)
+    await advance(100)
+    expect(frames()).toEqual([0, 3, 4])
+  }
+
+  it('結果が出るまで次のフレームへ進まず、結果が出てから 1/fps 秒より早くは進めず、フレームを飛ばさない', async () => {
+    await prepare(3)
+    fireEvent.click(toggle())
+    expect(toggle()).toHaveTextContent('停止')
+
+    await advance(1000)
+    expect(frames()).toEqual([0, 3])
+
+    await respond(lastCall(), response())
+    await advance(0)
+    expect(frames()).toEqual([0, 3, 4])
+
+    await respond(lastCall(), response())
+    await advance(99)
+    expect(frames()).toEqual([0, 3, 4])
+    await advance(1)
+    expect(frames()).toEqual([0, 3, 4, 5])
+  })
+
+  const failures: [string, (call: Call) => Promise<void>][] = [
+    [
+      '動画入力が失敗した',
+      (call) =>
+        respond(call, {
+          runId: 'r',
+          nodes: { v: { status: 'error', error: { code: 'video_read_failed' } }, d: { status: 'upstream_error' } },
+        }),
+    ],
+    [
+      '問い合わせが失敗した（4xx）',
+      async (call) => {
+        await act(async () => {
+          call.reply.reject(new ApiError(400, { errors: [{ code: 'invalid_graph' }] }))
+        })
+      },
+    ],
+    [
+      '問い合わせが失敗した（通信）',
+      async (call) => {
+        await act(async () => {
+          call.reply.reject(new TypeError('Failed to fetch'))
+        })
+      },
+    ],
+  ]
+  it.each(failures)('再生中に%sときは、そのフレームで止まる', async (_label, fail) => {
+    await playUntilFrame4Requested()
+
+    await fail(lastCall())
+
+    expect(toggle()).toHaveTextContent('再生')
+    await advance(1000)
+    expect(frames()).toEqual([0, 3, 4])
+  })
+
+  it('再生中に動画入力以外のノードがエラー（未解析）でも止まらず、次のフレームへ進む', async () => {
+    await playUntilFrame4Requested()
+
+    await respond(lastCall(), {
+      runId: 'r',
+      nodes: { ...response().nodes, d: { status: 'error', error: { code: 'not_analyzed' } } },
+    })
+    await advance(100)
+
+    expect(toggle()).toHaveTextContent('停止')
+    expect(frames()).toEqual([0, 3, 4, 5])
+  })
+
+  const videoChanges: [string, () => Promise<void>][] = [
+    [
+      '動画を切り替えた',
+      async () => {
+        fireEvent.change(screen.getByTestId('video-select'), { target: { value: 'b.mp4' } })
+      },
+    ],
+    [
+      '動画入力ノードを削除して置き直した',
+      async () => {
+        fireEvent.click(screen.getByTestId('node-video_input'))
+        fireEvent.keyDown(document.body, { key: 'Delete' })
+        await act(async () => {})
+        expect(screen.queryByTestId('node-video_input')).not.toBeInTheDocument()
+        expect(screen.queryByTestId('playback-toggle')).not.toBeInTheDocument()
+        fireEvent.click(screen.getByTestId('palette-video_input'))
+        fireEvent.change(screen.getByTestId('video-select'), { target: { value: 'a.mp4' } })
+      },
+    ],
+  ]
+  it.each(videoChanges)('再生中に%sときは再生が止まり、フレーム 0 の後に進まない', async (_label, change) => {
+    await playUntilFrame4Requested()
+
+    await change()
+    // 実行中のフレーム 4 の応答を返すと（表示はされない）、保留していたフレーム 0 が送られる
+    await respond(calls[2], response())
+    expect(lastCall().request.frameIndex).toBe(0)
+    await respond(lastCall(), response())
+
+    expect(toggle()).toHaveTextContent('再生')
+    const count = calls.length
+    await advance(1000)
+    expect(calls).toHaveLength(count)
+  })
+
+  it('再生中にしきい値を変えても止まらず、変えた直後は「処理中」になり、以降は新しいしきい値で進む', async () => {
+    await playUntilFrame4Requested(response([{ box: [0, 0, 128, 72], confidence: 0.91 }]))
+
+    fireEvent.change(screen.getByTestId('threshold-slider'), { target: { value: '0.7' } })
+
+    expect(statusOf('person_detector')).toBe('処理中')
+    expect(screen.queryByTestId('detection-count')).not.toBeInTheDocument()
+    expect(toggle()).toHaveTextContent('停止')
+
+    // 古いしきい値のフレーム 4 の応答は表示されず、新しいしきい値でフレーム 4 を呼び直す
+    await respond(calls[2], response())
+    expect(lastCall().request.frameIndex).toBe(4)
+    expect(lastCall().request.graph.nodes.find((n) => n.id === 'd')?.params).toEqual({ threshold: 0.7 })
+    await respond(lastCall(), response())
+    await advance(100)
+    expect(lastCall().request.frameIndex).toBe(5)
+    expect(lastCall().request.graph.nodes.find((n) => n.id === 'd')?.params).toEqual({ threshold: 0.7 })
+  })
+
+  it('再生で進めたときは、次のフレームの結果が出るまで前のフレームの結果を表示し、手で指定したら「処理中」になる', async () => {
+    await playUntilFrame4Requested(
+      response([
+        { box: [0, 0, 128, 72], confidence: 0.91 },
+        { box: [640, 360, 1280, 720], confidence: 0.67 },
+      ]),
+    )
+
+    expect(screen.getByTestId('frame-input')).toHaveValue('4')
+    expect(screen.queryAllByTestId('node-status')).toHaveLength(0)
+    expect(screen.getByTestId('detection-count')).toHaveTextContent('検出数 2')
+
+    setFrame(5)
+
+    expect(toggle()).toHaveTextContent('再生')
+    expect(statusOf('person_detector')).toBe('処理中')
+    expect(screen.queryByTestId('detection-count')).not.toBeInTheDocument()
+  })
+})

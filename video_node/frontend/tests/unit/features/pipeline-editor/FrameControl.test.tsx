@@ -4,7 +4,7 @@ import { FrameControl } from '../../../../src/features/pipeline-editor/FrameCont
 
 function setup(value: number, frameCount = 300) {
   const onChange = vi.fn()
-  render(<FrameControl frameCount={frameCount} value={value} onChange={onChange} />)
+  render(<FrameControl frameCount={frameCount} value={value} onChange={onChange} playing={false} onPlayToggle={vi.fn()} />)
   return onChange
 }
 
@@ -81,9 +81,9 @@ describe('FrameControl', () => {
 
   it('外から値が変わったら入力欄の表示とエラーも更新する', () => {
     const onChange = vi.fn()
-    const { rerender } = render(<FrameControl frameCount={300} value={100} onChange={onChange} />)
+    const { rerender } = render(<FrameControl frameCount={300} value={100} onChange={onChange} playing={false} onPlayToggle={vi.fn()} />)
     fireEvent.change(screen.getByTestId('frame-input'), { target: { value: 'abc' } })
-    rerender(<FrameControl frameCount={300} value={7} onChange={onChange} />)
+    rerender(<FrameControl frameCount={300} value={7} onChange={onChange} playing={false} onPlayToggle={vi.fn()} />)
     expect(screen.getByTestId('frame-input')).toHaveValue('7')
     expect(screen.queryByTestId('frame-input-error')).not.toBeInTheDocument()
   })

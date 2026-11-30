@@ -1,16 +1,19 @@
-// フレームの指定（スライダー・番号入力・前後 1 フレームの送り）。
+// フレームの指定（スライダー・番号入力・前後 1 フレームの送り）と、再生・停止のボタン。
 // 不正な入力は欄にエラーを出すだけで通知しない（直前の結果を残すため）。
 import { useState } from 'react'
 import { frameInputErrorMessage } from './errorMessages'
 import { parseFrameInput } from './frameInput'
+import { isLastFrame } from './playback'
 
 type Props = {
   frameCount: number
   value: number
   onChange: (frameIndex: number) => void
+  playing: boolean
+  onPlayToggle: () => void
 }
 
-export function FrameControl({ frameCount, value, onChange }: Props) {
+export function FrameControl({ frameCount, value, onChange, playing, onPlayToggle }: Props) {
   const [text, setText] = useState(String(value))
   const [error, setError] = useState<string | null>(null)
   const [syncedValue, setSyncedValue] = useState(value)
@@ -35,6 +38,14 @@ export function FrameControl({ frameCount, value, onChange }: Props) {
 
   return (
     <div className="frame-control">
+      <button
+        type="button"
+        data-testid="playback-toggle"
+        disabled={!playing && isLastFrame(value, frameCount)}
+        onClick={onPlayToggle}
+      >
+        {playing ? '停止' : '再生'}
+      </button>
       <button type="button" data-testid="frame-prev" disabled={value <= 0} onClick={() => onChange(value - 1)}>
         前へ
       </button>
