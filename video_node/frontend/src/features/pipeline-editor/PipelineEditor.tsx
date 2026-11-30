@@ -189,10 +189,12 @@ export function PipelineEditor({ initialGraph }: Props) {
   // 今の動画の状態だけを使う（取得中に動画を切り替えたときの古い応答を出さない）
   const currentAnalysis = analysis !== null && analysis.video === selectedVideo ? analysis : null
   const analysisRunning = currentAnalysis?.running ?? null
-  // 位置や選択は含めない。実行の結果に影響する指定（解析の状態の変化と、今のフレームが処理済みかを含む）だけをキーにする
+  // 結果に影響するグラフ（ノード・パラメータ・接続）。位置や選択は含めない
+  const graphKey = useMemo(() => JSON.stringify(graph), [graph])
+  // 実行の結果に影響する指定（解析の状態の変化と、今のフレームが処理済みかを含む）だけをキーにする
   const key = JSON.stringify({
     frameIndex,
-    graph,
+    graph: graphKey,
     analysis: analysisRevision(currentAnalysis),
     processed: isFrameProcessed(currentAnalysis, selectedVideo, frameIndex),
   })
@@ -250,9 +252,9 @@ export function PipelineEditor({ initialGraph }: Props) {
   // 表示する結果は今の指定（key）に対するものだけ。違えば「処理中」（古い結果を消す。FR-010）。
   // ただし再生で進めた直後は、次の結果が出るまで前のフレームの結果を表示する（playback.md FR-007）
   const current = outcome?.key === key ? outcome : null
-  const graphKey = useMemo(() => JSON.stringify(graph), [graph])
-  // 今のフレームの結果が出たら、残した結果は役目を終える（後で key が変わっても前のフレームへ戻さない）
-  if (current !== null && held !== null) {
+  // 今のフレームの結果が出たら、残した結果は役目を終える（後で解析の状態の変化などで key が変わっても前のフレームへ戻さない）。
+  // グラフが変わったときも捨てる（変えて元に戻しても、前のフレームの結果をまた出さない。FR-007 の但し書き）
+  if (held !== null && (current !== null || held.graphKey !== graphKey)) {
     setHeld(null)
   }
   const heldView = heldResults(current !== null, held, graphKey)
@@ -405,6 +407,7 @@ export function PipelineEditor({ initialGraph }: Props) {
             onChange={handleManualFrame}
             playing={playback.playing}
             onPlayToggle={playback.toggle}
+            onStop={playback.stop}
           />
         )}
         {selectedVideo !== undefined && (

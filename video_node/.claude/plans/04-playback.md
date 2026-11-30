@@ -1,6 +1,6 @@
 # プラン 04: playback（フレームを自動で 1 つずつ進めて再生・停止する）
 
-状態: テスト中
+状態: 実装済み（プランレビュー 2 往復: P0 1 件・P1 7 件を反映。実装レビュー 2 往復: P0 0 件・P1 4 件を修正、P1 の見送り 0 件。Codex は両方で使用。動作確認済み: シナリオ 1〜3 を画面で確認）
 元資料: `docs/requirements/playback.md`（ストーリー 1、シナリオ 1〜3、FR-001〜007）、`docs/requirements/tracking.md`、`docs/requirements/batch-analysis.md`、`docs/requirements/frame-preview.md`（FR-005〜FR-007・FR-010）、プラン 01〜03、ADR-0001・ADR-0003・ADR-0004
 
 ## 1. 概要
@@ -24,24 +24,25 @@
 - `playback.ts`（新規。再生の判定と計算の純粋関数。時刻は引数で受け取る）
   - `frameIntervalMs(fps: number | undefined): number` — `1000 / fps`。fps が `undefined`・有限でない・0 以下なら 30 fps とみなして `1000 / 30`（FR-002）
   - `nextAdvanceDelayMs(lastAdvanceAt: number, now: number, fps: number | undefined): number` — `max(0, lastAdvanceAt + frameIntervalMs(fps) - now)`。前に進めた時刻（または再生を始めた時刻）から 1/fps 秒より早くは進めない（FR-002）
-  - `isLastFrame(frameIndex: number, frameCount: number): boolean` — `frameIndex >= frameCount - 1`。`playbackStep` と `FrameControl` の「再生」の無効化の両方から使う（既存の「次へ」の条件はこのプランでは触らない）
+  - `isLastFrame(frameIndex: number, frameCount: number): boolean` — `frameIndex >= frameCount - 1`。`playbackStep` と `FrameControl` の「再生」の無効化の両方から使う（工程 F で「次へ」の無効化もこれに揃えた）
   - `playbackOutcome(videoNodeIds: string[], current): PlaybackOutcome | null` — 今の `key` の結果（`current`。無ければ `null` を返す）を再生の判定用に要約する。問い合わせの失敗は `{ ok: false }`、成功は `{ ok: true, videoInputFailed, fps }`。`videoInputFailed` は動画入力ノード（`videoNodeIds` の最初。動画入力は 1 つまで、`frame-preview.md` FR-002）の `status === 'error'`。`fps` は同じノードの出力の `source.fps`（`isVideoOutput` で引く。`collectFrameCounts` と同じ型ガードを使う）
   - `playbackStep(frameIndex, frameCount, outcome: PlaybackOutcome): 'advance' | 'stop'` — 問い合わせの失敗・`videoInputFailed`・`isLastFrame` なら `stop`、それ以外は `advance`（FR-003・FR-006）
 - `usePlayback.ts`（新規。再生の状態・時刻の取得・タイマーという副作用を閉じ込める層。判定と計算は `playback.ts` を呼ぶだけ。冒頭のコメントにこの役割を書く）
-  - 引数: `{ frameIndex, frameCount, setFrameIndex, shownKey, outcome }`。`shownKey` は結果が表示されている `key`（未表示なら `null`）、`outcome` はその `playbackOutcome`
+  - 引数: `{ frameIndex, frameCount, advanceTo, shownKey, outcome }`。`advanceTo` は再生でフレームを進める関数（`PipelineEditor` が前の結果を残してから `setFrameIndex` する。判断ログ [F]）。`shownKey` は結果が表示されている `key`（未表示なら `null`）、`outcome` はその `playbackOutcome`
   - 返り値: `{ playing, toggle, stop }`。`toggle` は停止中なら再生を始め（開始の時刻を記録）、再生中なら止める
-  - `frameCount` が `undefined`（動画入力ノードの削除・総数が未知）なら、描画中に `playing` を `false` に合わせる（状態の更新だけ。タイマーの解除は `playing` を依存に持つ effect の後始末で行う）（FR-005）
-  - effect の依存は `playing`・`shownKey`（文字列）・`frameIndex`・`frameCount` と、`outcome` の各値（`ok`・`videoInputFailed`・`fps` のプリミティブ）にする。無関係な再描画でタイマーを掛け直さない
-  - 再生中に `shownKey` が `null` でなくなったら `playbackStep` を呼ぶ。`stop` なら止める。`advance` なら `nextAdvanceDelayMs(記録した時刻, performance.now(), fps)` だけ `setTimeout` で待って `setFrameIndex(frameIndex + 1)` し、その時刻を記録する（FR-002）
-- `FrameControl.tsx` — props に `playing: boolean`・`onPlayToggle: () => void` を足す。ボタン（`data-testid="playback-toggle"`）の文言は再生中「停止」、停止中「再生」。停止中で `isLastFrame(value, frameCount)` なら押せない（FR-001）。スライダー・番号入力・前へ・次へは今までどおり `onChange` を呼ぶ
+  - 止める判定は描画中に行い、状態だけを合わせる: `frameCount` が `undefined`（動画入力ノードの削除・総数が未知）か、表示された結果の `playbackStep` が `stop` なら `playing` を `false` にする（タイマーの解除は effect の後始末。判断ログ [D]）（FR-003・FR-005・FR-006）
+  - effect は進めるタイマーだけを持ち、依存は `playing`・`step`（`advance` / `stop` / `null`）・`shownKey`・`fps`・`frameIndex`・`advanceTo` にする（無関係な再描画でタイマーを掛け直さない）
+  - `step` が `advance` なら `nextAdvanceDelayMs(記録した時刻, performance.now(), fps)` だけ `setTimeout` で待って `advanceTo(frameIndex + 1)` し、その時刻を記録する（FR-002）
+- `FrameControl.tsx` — props に `playing: boolean`・`onPlayToggle: () => void`・`onStop: () => void` を足す。ボタン（`data-testid="playback-toggle"`）の文言は再生中「停止」、停止中「再生」。停止中で `isLastFrame(value, frameCount)` なら押せない（FR-001）。「次へ」の無効化も `isLastFrame` を使う。スライダー・番号入力・前へ・次へは今までどおり `onChange` を呼ぶ。再生中に番号の欄へ書き始めたら、値が不正（入力の途中）でも `onStop` で先に止める（止めないと次のフレームで入力中の文字が上書きされる。FR-005。工程 F で追加）
 - `PipelineEditor.tsx`
   - `playbackOutcome(Object.keys(videoNames), current)` と `current?.key` を `usePlayback` に渡す
-  - `FrameControl` の `onChange` を「`stop()` してから `setFrameIndex`」に包む（手動の指定で止める。FR-005）
-  - `handleParamChange` で動画を切り替えたとき（`videoParamChanged`。「（未選択）」を選ぶのも含む）に `stop()` する（FR-005）
+  - `FrameControl` の `onChange` を「`stop()`・`held` を消す・`setFrameIndex`」に包む（手動の指定で止める。FR-005）
+  - `handleParamChange` で動画を切り替えたとき（`videoParamChanged`。「（未選択）」を選ぶのも含む）に `stop()` し、`held` を消す（FR-005）
+  - `graphKey`（`JSON.stringify(graph)`）を 1 つ作り、`key` と `held` の比較の両方で使う
   - しきい値・ノード・接続・解析の変化では何もしない。`key` が変わるので `shownKey` が `null` に戻り、新しい結果が出てから進む（FR-005）
   - 前の結果を残す表示（FR-007）: 再生で進めるときに、そのとき表示している結果・それを出したグラフ（`JSON.stringify(graph)`）を `held` として持つ
     - 使うのは次をすべて満たすときだけ: 今の `key` の結果がまだ無い・`held` のグラフ = 今のグラフ。このとき `held` の結果を `processing: false` で表示に使う
-    - `held` を消すのは次のとき: 今の `key` の結果が出たとき（描画中に状態を合わせる）・手動でフレームを指定したとき・動画を切り替えたとき。これで、結果を出した後に解析の状態の変化で `key` が変わっても、前のフレームへは戻らない
+    - `held` を消すのは次のとき: 今の `key` の結果が出たとき・グラフが `held` と食い違ったとき（どちらも描画中に状態を合わせる）・手動でフレームを指定したとき・動画を切り替えたとき。これで、結果を出した後に解析の状態の変化で `key` が変わっても、しきい値を変えて元に戻しても、前のフレームへは戻らない
     - グラフが変わった（しきい値・ノード・接続の変更）ときは使わず、今までどおり「処理中」と FR-010 の表示になる
     - 「停止」を押しても `held` は消さない。進めた先のフレームの結果が出るまで前の結果を残す（FR-007 の「そのフレームの結果が出るまで」の文面どおり）
     - 判定は `playback.ts` の純粋関数 `heldResults(hasCurrent, held, graphKey)` に置く
@@ -61,14 +62,14 @@
 
 ## 4. テスト影響範囲
 
-- `frontend/tests/unit/features/pipeline-editor/FrameControl.test.tsx` の `setup`: 必須の props（`playing`・`onPlayToggle`）が増えるので `playing={false}`・`onPlayToggle={vi.fn()}` を足す（振る舞いの期待値は変えない）
+- `frontend/tests/unit/features/pipeline-editor/FrameControl.test.tsx` の `setup`: 必須の props（`playing`・`onPlayToggle`）が増えるので `playing={false}`・`onPlayToggle={vi.fn()}`・`onStop={vi.fn()}` を足す（振る舞いの期待値は変えない）
 - `PipelineEditor.test.tsx` の既存テスト: 再生を始めない限り振る舞いは変わらない（`held` は再生中だけ使う）。影響なし
 - E2E の既存 spec: フレームの指定の欄に要素が 1 つ増えるだけで、既存の testid は変えない。影響なし
 - バックエンドのテスト: 変更なし
 
 ## 5. 新規テストケース
 
-総数の上限 10（シナリオ 3 + FR 7）に対し 10 本（E2E 3・単体 7）。各 FR とシナリオを守るテストは次のとおり。
+総数の上限 10（シナリオ 3 + FR 7）に対し 10 本（E2E 3・単体 7）。U3・U5 は 1 つの振る舞い（止める条件・止めるきっかけ）を `it.each` の表で数通り確かめるもので、1 本と数える（Codex の P2 への回答）。各 FR とシナリオを守るテストは次のとおり。
 
 - FR-001（文言の切り替え・最後のフレームで押せない）と FR-003（最後で自動で止まる）: E1
 - FR-004: E2
@@ -102,8 +103,8 @@ E2E のケース:
 単体のケース:
 - U1 `frameIntervalMs`・`nextAdvanceDelayMs`（`playback.test.ts`）FR-002
   - `frameIntervalMs`: fps 25 → 40、fps 0 → 1000/30、`undefined`・`NaN` → 1000/30。0 以下の境界の両側は 0 と正の値（30 以外）で確かめる
-  - `nextAdvanceDelayMs(0, now, 10)`: now 50 → 50、150 → 0（時刻を過ぎていたら 0。1/fps のちょうどの両側は U2 で守る）
-- U2 再生の進み方（`PipelineEditor.test.tsx`、偽のタイマー）FR-002
+  - `nextAdvanceDelayMs` は U2 が 99 ms / 100 ms と「待つ間に過ぎていたら 0 ms」で守るので、U1 では確かめない（工程 F で外した）
+- U2 再生の進み方（`PipelineEditor.test.tsx`、偽のタイマー。前に進めた時刻から 1/fps 秒）FR-002
   - フレーム 3 で再生を始め、フレーム 3 の応答を返さないうちは、時間を 1 秒進めても `runPipeline` はフレーム 4 で呼ばれない（結果が出るまで進まない）
   - 応答を返すとフレーム 4 で呼ばれる。フレーム 4 の応答をすぐ返すと、そこから 99 ms ではフレーム 5 で呼ばれず、100 ms で呼ばれる（1/fps の両側）
   - 呼ばれたフレームの並びは 3, 4, 5 で、間を飛ばさない
@@ -113,17 +114,19 @@ E2E のケース:
 - U4 他のノードのエラーでは止まらない FR-006
   - 再生中のフレーム 4 で、動画入力は ok・人物検出は `error`（`not_analyzed`）の応答を返す
   - ボタンは「停止」のままで、フレーム 5 で呼ばれる
-- U5 動画の切り替え・動画入力ノードの削除で止まる（2 通りを 1 本の表で）FR-005
-  - 再生中に動画を `b.mp4` に替える → ボタンが「再生」に戻る。フレーム 0 で呼ばれ、その応答の後に時間を進めてもフレーム 1 では呼ばれない
-  - 動画入力ノードを削除する → 再生の欄が消える。パレットから動画入力を置き直して `a.mp4` を選ぶ → ボタンは「再生」で、フレーム 0 の応答の後に時間を進めてもフレーム 1 では呼ばれない
+- U5 動画の切り替え・番号の欄への書き込みで止まる（2 通りを 1 本の表で）FR-005
+  - 再生中に動画を `b.mp4` に替える → ボタンが「再生」に戻る。フレーム 0 で呼ばれ、その応答の後に時間を進めても呼ばれない
+  - 再生中に番号の欄を空にする（入力の途中で、値は不正）→ ボタンが「再生」に戻り、欄は空のまま上書きされず、時間を進めても呼ばれない
+  - 動画入力ノードの削除（`frameCount` が `undefined`）で止める処理は、置き直して動画を選ぶと動画の切り替えでも止まるため画面から見分けられず、テストしない（工程 F で外した。判断ログ [F]）
 - U6 しきい値の変更では止まらない FR-005
   - 再生中、フレーム 3 の結果を残してフレーム 4 の応答を待つ間に、しきい値を 0.70 に変える（工程 D で変更。判断ログ [D]）
   - 変えた直後、人物検出ノードは「処理中」になり、前の検出数を表示しない（FR-007 の但し書き。接続・ノードの変更も同じグラフの比較を通るので代表とする）
   - ボタンは「停止」のまま。次はフレーム 4 をしきい値 0.70 で呼び、その応答の後にフレーム 5 をしきい値 0.70 で呼ぶ
 - U7 前の結果を残す FR-007
-  - 再生中、フレーム 3 の応答（検出 2 件）を表示した後、フレーム 4 の応答を返さずに保留する
-  - フレーム番号の欄は 4 で、動画入力・人物検出ノードは「処理中」ではなく、人物検出は検出数 2 を表示している
-  - 前の結果を残しているこの状態から、番号の欄に 5 を入れる → ボタンが「再生」に戻り、人物検出ノードは「処理中」になり、検出数 2 を表示しない（再生で進めたときに限ることの対照）
+  - 解析が走っている状態（処理済み 1）で、フレーム 3 から再生する。フレーム 3 の応答（検出 2 件）を表示した後、フレーム 4 の応答を保留する
+  - フレーム番号の欄は 4 で、どのノードも「処理中」ではなく、人物検出は検出数 2 を表示している
+  - フレーム 4 の応答（検出 1 件）を返すと検出数 1 になる。その後に解析の状態が変わって（処理済み 30）今の指定だけが変わると、「処理中」になり、フレーム 3 の結果（検出数 2）には戻らない
+  - 再生でフレーム 5 へ進め、フレーム 4 の結果を残している状態から番号の欄に 7 を入れる → ボタンが「再生」に戻り、人物検出ノードは「処理中」になる（再生で進めたときに限ることの対照）
 
 受け入れテストの固定: 0a3b518（`e2e/playback.spec.ts`）
 
@@ -165,14 +168,19 @@ E2E のケース:
 - [B] 動画入力ノードの削除（`frameCount` が `undefined`）では、フックの描画中に `playing` を `false` に合わせる ／ effect で止める・何もしない ／ 状態の更新だけを描画中に行い、タイマーの解除は effect の後始末に任せる（描画中に副作用を起こさない）。削除の後に置き直して動画を選ぶと動画の切り替えでも止まるため画面からは見分けにくいが、見えない再生中の状態を残さない ／ フックの 1 行を消す ／ 高
 - [B] 前の結果を残す（FR-007）のは、「今のフレーム = 残したフレーム + 1」で、残した結果のグラフと今のグラフが同じで、今のフレームの結果がまだ出ていないときだけにする（解析の状態の変化は問わない）。今のフレームの結果が出たら消す ／ 再生中は常に残す ／ しきい値・接続を変えたときの表示は `frame-preview.md` FR-007・FR-010 のままとする要件の但し書きに合わせる。解析の変化はフレームが進むたびに起こりうる（処理済みの印）ので、問うと点滅が戻る。結果が出た後に残すと前のフレームへ戻って見える ／ `heldResults` の条件 ／ 高
 - [B] 待っている間に「停止」を押しても前の結果を残し、進めた先のフレームの結果が出たら替える ／ 停止したら「処理中」に替える ／ FR-007 は「そのフレームの結果が出るまで」前の結果を残すと書いており、停止はこの期間を終わらせる条件に入っていない。FR-004 の「そのときのフレームの結果を表示したまま」とも、結果が出た後は一致する。E2 はどちらでも通る ／ 停止のときに `held` を消す ／ 低（完成報告で知らせる）
-- [B] 待ちの間にしきい値を変えて元に戻すと、グラフが一致して前の結果がまた出る ／ グラフの変更の履歴を持つ ／ 出るのは正しい前のフレームの結果で、頻度も低い ／ `held` をグラフの変更で消す ／ 高
+- [B]（[F] で戻した: グラフが食い違ったら `held` を捨てる。「変えて元に戻す」は testing.md が書かないとする「途中で戻る」の異常系に当たるので、テストしない）待ちの間にしきい値を変えて元に戻すと、グラフが一致して前の結果がまた出る ／ グラフの変更の履歴を持つ ／ 出るのは正しい前のフレームの結果で、頻度も低い ／ `held` をグラフの変更で消す ／ 高
 
 - [D] `held` にフレーム番号を持たせず、「今のフレーム = 残したフレーム + 1」の条件も外した（工程 B の 2 往復目で足した条件） ／ 条件を残す ／ 進めた先の結果が出たとき・手で指定したとき・動画を切り替えたときに `held` を消すので、条件が効く経路が無い。工程 E のミューテーションで外してもどのテストも落ちないことを確かめた（architecture.md の鮮度） ／ 条件を戻す ／ 高
 - [D] U6 は「フレーム 4 の結果の表示中」ではなく「フレーム 3 の結果を残してフレーム 4 を待つ間」にしきい値を変える形にした ／ プランどおり結果の表示中に変える ／ 結果の表示中は `held` がすでに消えていて、グラフの比較の分岐を通らない（2 往復目の P1-2 が求めた但し書きの確認にならない） ／ テストの手順を戻す ／ 高
 - [D] U3 の表は 3 通り（動画入力の失敗・4xx・通信の失敗）にした。U3・U5 は `it.each` の配列の形で書いた ／ 2 通り・オブジェクトの形 ／ 判断ログ [B] の「4xx も止める」を表に含める。オブジェクトの形では Vitest 5 がテスト名の `$label` を展開しなかった ／ — ／ 高
 - [D] U5 は、動画を切り替えた後に実行中のフレーム 4 の応答を返してから、フレーム 0 の呼び出しを確かめる ／ — ／ 実行スケジューラは実行中に来た指定を保留し、前の応答の後に送る（既存の振る舞い） ／ — ／ 高
 - [D] 止める判定（`playbackStep` が `stop`・総フレーム数が無い）はフックの描画中に行い、状態だけを合わせる。effect は進めるタイマーだけを持つ ／ effect の中で `setPlaying(false)` する ／ oxlint の `react(set-state-in-effect)` の警告。描画中に導ける値は描画中に導く ／ — ／ 高
-- [E] 手動のミューテーション: グラフの比較を外す → U6・U7 が Red、動画入力の失敗で止めない → U3 が Red、問い合わせの失敗で止めない → U3 が Red、間隔を無視 → U1・U2 が Red、最後のフレームで止めない → E1（重み: 高）が Red。いずれも元に戻した ／ — ／ testing.md・phase-implement.md の 3 ／ — ／ 高
+- [E] 手動のミューテーション: グラフの比較を外す → U6・U7 が Red、動画入力の失敗で止めない → U3 が Red、問い合わせの失敗で止めない → U3 が Red、間隔を無視 → U1・U2 が Red（工程 F で U1 から `nextAdvanceDelayMs` を外した後は U2 が守る）、最後のフレームで止めない → E1（重み: 高）が Red。いずれも元に戻した ／ — ／ testing.md・phase-implement.md の 3 ／ — ／ 高
+
+- [F] `usePlayback` はフレームを進める関数を `setFrameIndex` ではなく `advanceTo` として受け取る。`PipelineEditor` の `advanceTo` は、表示中の結果を `held` に残してから `setFrameIndex` する。表示中の結果は ref に入れ、依存配列の無い effect で描画のたびに写す ／ `held` もフックに持たせる・`advanceTo` を描画のたびに作り直す ／ 表示中の結果（`current`）は `PipelineEditor` が持つ値で、フックに渡すと表示の責務までフックに移る。`advanceTo` を毎回作り直すとタイマーの effect が描画のたびに掛け直される ／ `held` をフックへ移す ／ 高
+- [F] 動画入力ノードの削除で止める処理（`frameCount` が `undefined`）は残すが、テストしない ／ 処理ごと外す ／ 消した後に置き直して動画を選ぶと動画の切り替えでも止まり、画面から見分けられない。ただ外すと、見えない再生中の状態が残る ／ — ／ 高
+- [F] 再生中に番号の欄へ書き始めたら、値が不正でも止める（`FrameControl` が `onStop` を呼ぶ） ／ 有効な番号になるまで止めない ／ 止めないと次のフレームで入力中の文字が上書きされ、「25」と打つ途中の「22」で止まる（異常系 P1）。FR-005 の「番号の入力」で止める ／ `FrameControl.handleInput` の 1 行 ／ 高
+- [F] タイマーの処理の中で再生中かを確かめ直す写し（ref）は入れない ／ 入れる ／ 停止は描画の確定と同時に effect の後始末でタイマーを外す。入れても外してもテストが変わらず、通らないコードになる ／ ref を足す ／ 高
 
 ## レビューで確定した判断
 
@@ -210,3 +218,29 @@ E2E のケース:
   - 期限切れを `TimeoutError` に絞り、spec にコメントを書く
   - 値を戻したときの扱いを判断ログに書いた
 - 要確認（待っている間の「停止」）→ FR-007 の文面どおり前の結果を残すと決め、判断ログ [B] に自信「低」で書いた
+
+実装レビュー 1 往復目（design・edge-case・security・convention・test-coverage・Codex。P0 0 件・P1 4 件・P2 16 件）:
+- design P1（`advanceTo` と ref の方式が判断ログに無い）→ 判断ログ [F] に書き、3 章を実装に合わせた
+- test-coverage P1-1（U5 の削除の流れが動画の切り替えと同じ経路）→ 削除のケースを外し、異常系 P1 の「番号の欄への書き込み」に入れ替えた。削除で止める処理は判断ログ [F]
+- test-coverage P1-2（結果が出たら `held` を消す処理をどのテストも通らない）→ U7 に「結果が出た後に解析の状態の変化で `key` が変わっても前の結果に戻らない」を足した（壊すと Red を確かめた）
+- edge-case P1（再生中に欄を空にすると入力が上書きされて意図しない番号へ飛ぶ）→ 欄に書き始めたら止める。U5 で確かめる（壊すと Red を確かめた）
+- P2 で反映したもの:
+  - グラフが食い違ったら `held` を捨てる（edge-case P2-2・P2-4）
+  - 「次へ」も `isLastFrame`（convention P2-2）
+  - プラン 3 章を実装に合わせた（convention P2-3・design P2-1）
+  - ADR-0003 の「採らなかった案」に再生の WebSocket を足した（convention P2-4・design P2-2）
+  - `graphKey` を `key` でも使う（convention P2-5）
+  - U1 から U2 と重なる `nextAdvanceDelayMs` を外した（test-coverage P2-1）
+  - U2 のテスト名（test-coverage P2-2）
+  - `it.each` の数え方を 5 章に書いた（Codex P2）
+- P2 で見送ったもの:
+  - `held` を `usePlayback` へ移す（convention P2-1）: 判断ログ [F]
+  - タイマーの中の再生中の確認（edge-case P2-1）: 判断ログ [F]
+  - 止める条件に当たる結果の表示中に「再生」を押せなくする（edge-case P2-3）: 押すと即座に止まるだけで要件に反せず、押せなくすると原因の表示が無いまま操作できなくなる
+  - fps の上限・下限の丸め（security P2-1）: 要件は 0 以下だけを 30 fps とみなす。極端に小さい fps は実在の動画では出ず、起きても画面が止まるか速く進むだけ
+  - E1 で途中の番号の並びを確かめる（test-coverage P2-3）: 固定済みの受け入れテストの変更になり、U2 で守っている
+  - FR-003 の順序（結果を表示してから止まる）の単体テスト（test-coverage P2-4）: 上限を超える。止める判定は結果が表示された後にしか呼ばれない作り（`step` は `shownKey` があるときだけ求める）
+- 再レビュー（design）: P0・P1 なし。P2 3 件（3 章の `isLastFrame` の括弧書き・判断ログ [B] の戻した印・[E] の記録の鮮度）→ 直した。要確認（不正な値の入力でも止める）→ 完成報告で知らせる
+- 再レビュー（test-coverage）: P0・P1 なし。P2-1（グラフの食い違いで捨てる条件が未テスト・判断ログ [B] と食い違い）→ [B] に戻した印とテストしない理由を書いた。P2-2（U7 が 3 段）→ 段ごとのコメントで足りるとして見送り
+- 再レビュー（edge-case）: P0・P1 なし。P2-A（止めるのに切り替えの `onPlayToggle` を使い回している）→ 止めるだけの `onStop` を足した
+- 要確認（待っている間の「停止」で前の結果を残す。design）→ 判断ログ [B] のまま（自信「低」）。完成報告で知らせる

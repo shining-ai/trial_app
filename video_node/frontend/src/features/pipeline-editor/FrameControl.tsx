@@ -11,9 +11,11 @@ type Props = {
   onChange: (frameIndex: number) => void
   playing: boolean
   onPlayToggle: () => void
+  // 再生を止めるだけ（切り替えではない）
+  onStop: () => void
 }
 
-export function FrameControl({ frameCount, value, onChange, playing, onPlayToggle }: Props) {
+export function FrameControl({ frameCount, value, onChange, playing, onPlayToggle, onStop }: Props) {
   const [text, setText] = useState(String(value))
   const [error, setError] = useState<string | null>(null)
   const [syncedValue, setSyncedValue] = useState(value)
@@ -26,6 +28,9 @@ export function FrameControl({ frameCount, value, onChange, playing, onPlayToggl
   }
 
   const handleInput = (input: string) => {
+    // 再生中に欄へ書き始めたら、値が不正（入力の途中）でも先に止める。止めないと次のフレームで入力中の文字が
+    // 上書きされ、意図しない番号へ飛ぶ（playback.md FR-005）
+    if (playing) onStop()
     setText(input)
     const result = parseFrameInput(input, frameCount)
     if (!result.ok) {
@@ -62,7 +67,7 @@ export function FrameControl({ frameCount, value, onChange, playing, onPlayToggl
       <button
         type="button"
         data-testid="frame-next"
-        disabled={value >= frameCount - 1}
+        disabled={isLastFrame(value, frameCount)}
         onClick={() => onChange(value + 1)}
       >
         次へ
